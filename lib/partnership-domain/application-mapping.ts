@@ -1,0 +1,104 @@
+import { ObjectId, type Document } from 'mongodb';
+import { PARTNERSHIP_CATEGORIES } from './categories';
+
+export type ApplicationStatus = 'pending_review' | 'approved' | 'rejected' | 'more_information';
+
+function read(value: Document, ...paths: string[]): unknown {
+  for (const path of paths) {
+    let current: unknown = value;
+    for (const key of path.split('.')) current = current && typeof current === 'object' ? (current as Document)[key] : undefined;
+    if (current !== undefined && current !== null && current !== '') return current;
+  }
+  return undefined;
+}
+
+function text(value: unknown): string { return typeof value === 'string' ? value.trim() : ''; }
+function object(value: unknown): Document { return value && typeof value === 'object' ? value as Document : {}; }
+
+export function normalizeApplicationStatus(value: unknown): ApplicationStatus {
+  const status = text(value).toLowerCase().replace(/[ -]+/g, '_');
+  if (['approved', 'accepted'].includes(status)) return 'approved';
+  if (['rejected', 'declined'].includes(status)) return 'rejected';
+  if (['more_information', 'information_requested', 'needs_information'].includes(status)) return 'more_information';
+  return 'pending_review';
+}
+
+export function applicationStatusLabel(value: unknown) {
+  const status = normalizeApplicationStatus(value);
+  return ({ pending_review: 'Pending review', approved: 'Approved', rejected: 'Rejected', more_information: 'More information' })[status];
+}
+
+export function mapApplication(doc: Document) {
+  const company = text(read(doc, 'companyName', 'businessName', 'company.name', 'organizationName'));
+  const first = text(read(doc, 'firstName', 'contact.firstName'));
+  const last = text(read(doc, 'lastName', 'contact.lastName'));
+  const applicantName = text(read(doc, 'applicantName', 'fullName', 'contactName', 'name')) || [first, last].filter(Boolean).join(' ') || company || 'Unnamed applicant';
+  const categoryRaw = text(read(doc, 'partnershipCategory', 'partnershipType', 'category', 'partnership.category'));
+  const category = PARTNERSHIP_CATEGORIES.find((entry) => entry.id === categoryRaw || entry.title.toLowerCase() === categoryRaw.toLowerCase() || entry.model.toLowerCase() === categoryRaw.toLowerCase());
+  const payout = object(read(doc, 'payoutInformation', 'payout', 'paymentDetails'));
+  const payoutAccount = text(payout.accountNumber || payout.iban || payout.account || read(doc, 'payoutAccount', 'bankAccount'));
+  const payoutInfo = Object.keys(payout).length ? {
+    method: text(payout.method || payout.type),
+    accountName: text(payout.accountName || payout.beneficiaryName),
+    bankName: text(payout.bankName || payout.bank),
+    accountReference: payoutAccount ? `${'•'.repeat(Math.max(0, Math.min(8, payoutAccount.length - 4)))}${payoutAccount.slice(-4)}` : '',
+    country: text(payout.country),
+  } : undefined;
+  const id = doc._id instanceof ObjectId ? doc._id.toString() : text(doc._id);
+  const rawType = text(read(doc, 'applicantType', 'applicant.type', 'entityType')).toLowerCase();
+  const applicantType = rawType === 'company' || Boolean(company) ? 'company' : 'individual';
+  const submittedAt = read(doc, 'createdAt', 'submittedAt', 'applicationDate');
+  return {
+    id,
+    reference: text(read(doc, 'applicationReference', 'reference', 'applicationId')) || id.slice(-8).toUpperCase(),
+    applicantName,
+    companyName: company,
+    applicantType,
+    email: text(read(doc, 'email', 'contact.email', 'primaryEmail')),
+    phone: text(read(doc, 'phone', 'phoneNumber', 'contact.phone')),
+    category: category?.id || categoryRaw,
+    categoryLabel: category?.title || categoryRaw || 'Not specified',
+    status: normalizeApplicationStatus(read(doc, 'status', 'applicationStatus')),
+    statusLabel: applicationStatusLabel(read(doc, 'status', 'applicationStatus')),
+    submittedAt: submittedAt instanceof Date ? submittedAt.toISOString() : submittedAt ? new Date(String(submittedAt)).toISOString() : null,
+    country: text(read(doc, 'country', 'address.country', 'companyCountry')),
+    website: text(read(doc, 'website', 'companyWebsite', 'company.website')),
+    address: text(read(doc, 'address.full', 'address', 'companyAddress')),
+    businessDescription: text(read(doc, 'businessDescription', 'companyDescription', 'description', 'partnershipDetails.businessDescription')),
+    partnerExperience: text(read(doc, 'partnerExperience', 'experience', 'partnershipDetails.experience')),
+    expectedVolume: text(read(doc, 'expectedVolume', 'monthlyVolume', 'partnershipDetails.expectedVolume')),
+    individualProfile: object(read(doc, 'individualProfile')),
+    companyProfile: object(read(doc, 'companyProfile')),
+    categoryData: object(read(doc, 'categoryData')),
+    emailVerified: Boolean(read(doc, 'emailVerified')),
+    emailVerifiedAt: text(read(doc, 'emailVerifiedAt')),
+    bankDetails: (() => {
+      const bank = object(read(doc, 'bankDetails'));
+      const accountNumber = text(bank.accountNumber);
+      const iban = text(bank.iban);
+      const swift = text(bank.swift);
+      return Object.keys(bank).length ? {
+        bankName: text(bank.bankName), accountHolder: text(bank.accountHolder),
+        accountReference: accountNumber ? `••••${accountNumber.slice(-4)}` : '',
+        ibanReference: iban ? `••••${iban.slice(-4)}` : '',
+        swiftReference: swift ? `••••${swift.slice(-4)}` : '',
+        bankCountry: text(bank.bankCountry), currency: text(bank.currency),
+      } : undefined;
+    })(),
+    electronicSignature: (() => {
+      const signature = object(read(doc, 'electronicSignature'));
+      return typeof signature.imageDataUrl === 'string' && signature.imageDataUrl.startsWith('data:image/png;base64,')
+        ? { imageDataUrl: signature.imageDataUrl, method: text(signature.method), signedAt: text(signature.signedAt) }
+        : undefined;
+    })(),
+    sourceSystem: text(read(doc, 'sourceSystem')),
+    payoutInfo,
+    agreementAccepted: Boolean(read(doc, 'agreementAccepted', 'termsAccepted', 'agreement.accepted')),
+    signatureName: text(read(doc, 'signatureName', 'signature.name', 'signedBy')),
+    signatureDate: text(read(doc, 'signatureDate', 'signature.date', 'signedAt')),
+    rejectionReason: text(doc.rejectionReason),
+    internalNotes: text(doc.internalNotes),
+  };
+}
+
+export function escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }

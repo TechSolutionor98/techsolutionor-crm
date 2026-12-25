@@ -1,0 +1,10 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
+@import "tailwindcss";
+
+:root { --primary: #1B4E2C; --accent: #41B349; }
+* { box-sizing: border-box; }
+body { margin: 0; overflow-x: hidden; background: #f6f8f7; color: #102018; font-family: 'DM Sans', ui-sans-serif, system-ui, sans-serif; }
+button, input { font: inherit; }
+.focus-ring:focus-visible { outline: 3px solid rgba(65,179,73,.35); outline-offset: 2px; }
+
+@media (max-width: 640px) { .crm-login-card { display: block !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important; } .crm-login-card section, .crm-login-card form, .crm-login-card input, .crm-login-card button { min-width: 0 !important; max-width: 100% !important; } }

@@ -1,0 +1,17 @@
+﻿node_modules
+.next
+out
+coverage
+.env
+.env.local
+.env.*.local
+*.log
+scratch
+.turbo
+*.tsbuildinfo
+playwright-report
+test-results
+/screenshots/chrome-profile-*/
+.DS_Store
+.env.*
+!.env.example
