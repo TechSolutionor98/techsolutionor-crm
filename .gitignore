@@ -1,4 +1,4 @@
-﻿node_modules
+node_modules
 .next
 out
 coverage
@@ -15,3 +15,11 @@ test-results
 .DS_Store
 .env.*
 !.env.example
+output/
+backend/.env
+backend/node_modules/
+backend/dist/
+backend/output/
+backend/*.log
+
+.npm-cache/
