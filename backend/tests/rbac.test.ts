@@ -91,23 +91,23 @@ describe('Roles and permissions API (mock DB)', () => {
     expect(denied.status).toBe(403);
     const accountsDenied = await request(app).get('/api/admin/accounts').set('Cookie', agentCookie);
     expect(accountsDenied.status).toBe(403);
-    const overviewAllowed = await request(app).get('/api/admin/overview').set('Cookie', agentCookie);
-    expect(overviewAllowed.status).toBe(200);
+    const overviewDenied = await request(app).get('/api/admin/overview').set('Cookie', agentCookie);
+    expect(overviewDenied.status).toBe(403);
   });
 
-  it('restores default agent permissions after clearing overrides', async () => {
+  it('permission overrides never grant partner access to the Super Admin area', async () => {
     const cookie = await loginAdmin();
     await request(app).patch('/api/admin/roles/agent').set('Cookie', cookie).send({ overrides: { accounts: { view: true } } });
     const agentCookie = await loginPartner('agent@example.com', 'AgentPass123');
-    const allowed = await request(app).get('/api/admin/accounts').set('Cookie', agentCookie);
-    expect(allowed.status).toBe(200);
+    const denied = await request(app).get('/api/admin/accounts').set('Cookie', agentCookie);
+    expect(denied.status).toBe(403);
   });
 });
 
 describe('Data isolation for partner sessions (mock DB)', () => {
   it('agent can only see own sub-agents, not other agents', async () => {
     const cookie = await loginPartner('agent@example.com', 'AgentPass123');
-    const res = await request(app).get('/api/admin/accounts?role=sub_agent').set('Cookie', cookie);
+    const res = await request(app).get('/api/partner/sub-agents').set('Cookie', cookie);
     expect(res.status).toBe(200);
     const items = res.body.data.items;
     expect(items.length).toBe(1);

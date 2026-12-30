@@ -100,6 +100,3 @@ export function requirePartnerRole(...roles: Array<'agent' | 'sub_agent'>) {
   };
 }
 
-export function requireCsrf(req: Request, _res: Response, next: NextFunction) {
-  next();
-}

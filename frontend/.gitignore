@@ -1,0 +1,5 @@
+# Throwaway local check/orchestration scripts must never be committed:
+# they have carried hardcoded credentials before.
+*.tmp.cjs
+*.cjs.tmp
+scripts/*.tmp.*

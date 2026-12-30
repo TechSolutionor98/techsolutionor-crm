@@ -1,5 +1,5 @@
 ﻿import { Router } from 'express';
-import { requireAuthenticated } from '../middlewares/auth.js';
+import { requireAuthenticated, requireSuperAdmin } from '../middlewares/auth.js';
 import { partnerDataScope } from '../middlewares/ownership.js';
 import { csrfProtection } from '../middlewares/csrf.js';
 import { requirePermission } from '../middlewares/permissions.js';
@@ -9,7 +9,7 @@ export const crmRouter = Router();
 
 crmRouter.use(requireAuthenticated);
 
-crmRouter.get('/overview', requirePermission('dashboard', 'view'), crm.getOverview);
+crmRouter.get('/overview', requirePermission('dashboard', 'view'), partnerDataScope, crm.getOverview);
 crmRouter.get('/assignees', requirePermission('leads', 'view'), partnerDataScope, crm.getAssignees);
 
 // Leads (Phase 09)
@@ -31,12 +31,14 @@ crmRouter.get('/clients/:id/detail', requirePermission('clients', 'view'), partn
 crmRouter.patch('/clients/:id', requirePermission('clients', 'edit'), partnerDataScope, csrfProtection, crm.patchClient);
 crmRouter.delete('/clients/:id', requirePermission('clients', 'delete'), partnerDataScope, csrfProtection, crm.deleteClientById);
 
-// Service catalog (Phase 10, global)
+// Service catalog (Phase 10, global). Writes are Super Admin only: the catalog is
+// global and default agent/sub-agent permissions are view-only (shared/rbac.ts),
+// so a permission override must not let a partner modify it for everyone.
 crmRouter.get('/services', requirePermission('services', 'view'), crm.getServices);
-crmRouter.post('/services', requirePermission('services', 'create'), csrfProtection, crm.postService);
+crmRouter.post('/services', requireSuperAdmin, requirePermission('services', 'create'), csrfProtection, crm.postService);
 crmRouter.get('/services/:id', requirePermission('services', 'view'), crm.getServiceById);
-crmRouter.patch('/services/:id', requirePermission('services', 'edit'), csrfProtection, crm.patchService);
-crmRouter.delete('/services/:id', requirePermission('services', 'delete'), csrfProtection, crm.deleteServiceById);
+crmRouter.patch('/services/:id', requireSuperAdmin, requirePermission('services', 'edit'), csrfProtection, crm.patchService);
+crmRouter.delete('/services/:id', requireSuperAdmin, requirePermission('services', 'delete'), csrfProtection, crm.deleteServiceById);
 
 // Projects (Phase 10)
 crmRouter.get('/projects', requirePermission('projects', 'view'), partnerDataScope, crm.getProjects);

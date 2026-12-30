@@ -8,6 +8,48 @@ import { normalizeEmail } from '../utils/password.js';
 import { HttpError } from '../utils/http.js';
 import { randomBytes } from 'node:crypto';
 
+// Fields that must never leave the backend in an account/admin document,
+// however deeply nested. Stripping is recursive over plain objects/arrays;
+// Date/ObjectId and other class instances pass through untouched.
+const SENSITIVE_FIELDS = new Set([
+  'passwordHash', 'permissionOverrides', 'tokenHash', 'password',
+  'resetTokenHash', 'activationTokenHash', 'invitationTokenHash',
+  'sessionTokenHash', 'mfaSecret', 'totpSecret', 'secretHash',
+]);
+
+export function stripSensitiveFields<T>(value: T): T {
+  if (Array.isArray(value)) return value.map((item) => stripSensitiveFields(item)) as T;
+  if (value && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_FIELDS.has(key)) continue;
+      out[key] = stripSensitiveFields(entry);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+// An email may belong to only one identity across partner accounts and
+// Super Admin users; login resolves admin first, so a cross-collection
+// duplicate would shadow/confuse the partner account.
+export async function assertEmailAvailable(
+  db: Db,
+  email: string,
+  exclude: { partnerAccountId?: string; adminUserId?: string } = {},
+): Promise<void> {
+  const partner = await db.collection('partner_accounts').findOne({ normalizedEmail: email } as never);
+  if (partner && String(partner._id) !== exclude.partnerAccountId) {
+    throw new HttpError(409, 'DUPLICATE', 'An account already exists for this email.');
+  }
+  const admin = await db.collection('partnership_admin_users').findOne({ normalizedEmail: email } as never);
+  if (admin && String(admin._id) !== exclude.adminUserId) {
+    throw new HttpError(409, 'DUPLICATE', 'An account already exists for this email.');
+  }
+}
+
 function pagination(params: Record<string, string>) {
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.page || '1', 10) || 1));
   const limit = Math.max(1, Math.min(100, Number.parseInt(params.limit || '20', 10) || 20));
@@ -29,17 +71,18 @@ export function listPartnerAccounts(db: Db, params: Record<string, string>) {
     collection.countDocuments(query),
     collection.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
   ]).then(async ([total, docs]) => {
-    const parentIds = [...new Set(docs.map((item) => item.parentAgentId).filter((value) => value && value.toString).map((value) => value.toString()))].map((value) => new ObjectId(value)).filter((value) => value !== null);
+    const parentIds = [...new Set(docs.map((item) => item.parentAgentId).filter((value) => value && value.toString).map((value) => value.toString()))].filter((value) => /^[a-f\d]{24}$/i.test(value)).map((value) => new ObjectId(value));
     const parents = parentIds.length ? await collection.find({ _id: { $in: parentIds } } as never, { projection: { name: 1, accountReference: 1 } } as never).toArray() : [];
     const parentMap = new Map(parents.map((parent) => [parent._id.toString(), { id: parent._id.toString(), name: parent.name, reference: parent.accountReference }]));
     const applicationIds = docs.map((item) => item.applicationId).filter(Boolean);
     const applications = applicationIds.length ? await db.collection('partner_applications').find({ _id: { $in: applicationIds } } as never, { projection: { applicationReference: 1, reference: 1 } } as never).toArray() : [];
     const appMap = new Map(applications.map((app) => [app._id.toString(), app.applicationReference || app.reference || app._id.toString().slice(-8).toUpperCase()]));
-    return { items: docs.map((item) => ({ ...item, id: item._id.toString(), parentAgent: item.parentAgentId ? parentMap.get(item.parentAgentId.toString()) || null : null, applicationReference: item.applicationId ? appMap.get(item.applicationId.toString()) || '' : '' })), page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) };
+    return { items: docs.map((item) => ({ ...stripSensitiveFields(item), id: item._id.toString(), parentAgent: item.parentAgentId ? parentMap.get(item.parentAgentId.toString()) || null : null, applicationReference: item.applicationId ? appMap.get(item.applicationId.toString()) || '' : '' })), page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) };
   });
 }
 
 export async function getAccountDetail(db: Db, id: string) {
+  if (!/^[a-f\d]{24}$/i.test(id)) return null;
   const account = await db.collection('partner_accounts').findOne({ _id: new ObjectId(id) } as never);
   if (!account) return null;
   const [notes, activity, parent, children, application] = await Promise.all([
@@ -50,7 +93,7 @@ export async function getAccountDetail(db: Db, id: string) {
     account.applicationId ? db.collection('partner_applications').findOne({ _id: account.applicationId } as never, { projection: { applicationReference: 1, reference: 1, status: 1 } } as never) : null,
   ]);
   return {
-    item: { ...account, id, parentAgent: parent ? { id: parent._id.toString(), name: parent.name, reference: parent.accountReference, status: parent.status } : null, subAgents: children.map((child) => ({ id: child._id.toString(), name: child.name, reference: child.accountReference, status: child.status })), application: application ? { id: application._id.toString(), reference: application.applicationReference || application.reference || application._id.toString().slice(-8).toUpperCase(), status: application.status } : null },
+    item: { ...stripSensitiveFields(account), id, parentAgent: parent ? { id: parent._id.toString(), name: parent.name, reference: parent.accountReference, status: parent.status } : null, subAgents: children.map((child) => ({ id: child._id.toString(), name: child.name, reference: child.accountReference, status: child.status })), application: application ? { id: application._id.toString(), reference: application.applicationReference || application.reference || application._id.toString().slice(-8).toUpperCase(), status: application.status } : null },
     notes: notes.map((note) => ({ id: String(note._id), text: note.text, createdAt: note.createdAt, actorName: note.actorName })),
     activity: activity.map((event) => ({ id: String(event._id), action: event.action, createdAt: event.createdAt, details: event.details })),
   };
@@ -83,7 +126,7 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
     if (application.email && normalizeEmail(application.email) !== email) throw new HttpError(409, 'VALIDATION_ERROR', 'Confirm the account email to match the approved application or review the change before continuing.');
     if (await accounts.findOne({ applicationId } as never)) throw new HttpError(409, 'DUPLICATE', 'A CRM account has already been created for this application.');
   }
-  if (await accounts.findOne({ normalizedEmail: email } as never)) throw new HttpError(409, 'DUPLICATE', 'An account already exists for this email.');
+  await assertEmailAvailable(db, email);
   if (role === 'sub_agent') {
     const parent = await accounts.findOne({ _id: parentAgentId!, role: 'agent', status: 'active' } as never);
     if (!parent) throw new HttpError(400, 'VALIDATION_ERROR', 'The selected parent must be an active Agent.');
@@ -91,7 +134,7 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
   const now = new Date();
   const account = { accountReference: `TS-${randomBytes(5).toString('hex').toUpperCase()}`, name, email, normalizedEmail: email, applicantType, partnershipCategory: category, role, status: 'pending_activation', ...(applicationId && applicationId !== 'invalid' ? { applicationId } : {}), ...(parentAgentId ? { parentAgentId } : {}), companyName: application?.companyName || '', createdAt: now, updatedAt: now, createdBy: actorId, statusHistory: [{ from: null, to: 'pending_activation', actorId, createdAt: now }], demoRecord: false };
   const inserted = await accounts.insertOne(account as never);
-  return { item: { ...account, id: inserted.insertedId.toString() }, invitationCreated: false, auditAction: 'partner_account_created', auditTarget: `account:${inserted.insertedId}`, auditDetails: { role, applicantType, category, applicationId: applicationId && applicationId !== 'invalid' ? applicationId.toString() : null } };
+  return { item: { ...stripSensitiveFields(account), id: inserted.insertedId.toString() }, invitationCreated: false, auditAction: 'partner_account_created', auditTarget: `account:${inserted.insertedId}`, auditDetails: { role, applicantType, category, applicationId: applicationId && applicationId !== 'invalid' ? applicationId.toString() : null } };
 }
 
 export async function updatePartnerAccount(db: Db, id: string, body: Record<string, unknown>, actorId: string) {
@@ -131,15 +174,18 @@ export async function updatePartnerAccount(db: Db, id: string, body: Record<stri
       updates.$push = { statusHistory: { from: current.status, to: next, actorId, reason, createdAt: new Date() } };
     }
   }
+  if (changes.emailChanged) await assertEmailAvailable(db, String(updates.normalizedEmail), { partnerAccountId: id });
   if (!Object.keys(updates).length) throw new HttpError(400, 'VALIDATION_ERROR', 'No account changes were provided.');
   const push = updates.$push; delete updates.$push;
   const update: Record<string, unknown> = { $set: { ...updates, updatedAt: new Date() } };
   if (push) update.$push = push;
   const result = await accounts.updateOne({ _id: objectId, updatedAt: current.updatedAt } as never, update as never);
   if (!result.modifiedCount) throw new HttpError(409, 'CONCURRENT_UPDATE', 'This account changed during your edit. Refresh and try again.');
-  if (changes.status && ['suspended', 'disabled'].includes(String((changes.status as { to: string }).to))) {
-    await db.collection('partner_sessions').updateMany({ accountId: id, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: String((changes.status as { to: string }).to) } } as never);
+  const statusRevokes = changes.status && ['suspended', 'disabled'].includes(String((changes.status as { to: string }).to));
+  if (statusRevokes || changes.emailChanged) {
+    const revokedReason = statusRevokes ? String((changes.status as { to: string }).to) : 'email_changed';
+    await db.collection('partner_sessions').updateMany({ accountId: id, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason } } as never);
   }
   const updated = await accounts.findOne({ _id: objectId } as never);
-  return { item: updated, auditAction: changes.status ? 'partner_account_status_changed' : 'partner_account_updated', auditTarget: `account:${id}`, auditDetails: changes };
+  return { item: updated ? { ...stripSensitiveFields(updated), id } : updated, auditAction: changes.status ? 'partner_account_status_changed' : 'partner_account_updated', auditTarget: `account:${id}`, auditDetails: changes };
 }

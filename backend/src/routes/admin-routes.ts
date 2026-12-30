@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuthenticated } from '../middlewares/auth.js';
+import { requireSuperAdmin } from '../middlewares/auth.js';
 import { partnerDataScope } from '../middlewares/ownership.js';
 import { csrfProtection } from '../middlewares/csrf.js';
 import { requirePermission } from '../middlewares/permissions.js';
@@ -7,7 +7,8 @@ import * as admin from '../controllers/admin-controller.js';
 
 export const adminRouter = Router();
 
-adminRouter.use(requireAuthenticated);
+// Super Admin only: agent/sub-agent pages use the partner/CRM APIs, never /api/admin/*.
+adminRouter.use(requireSuperAdmin);
 
 adminRouter.get('/overview', requirePermission('dashboard', 'view'), admin.getOverview);
 adminRouter.get('/applications', requirePermission('applications', 'view'), admin.getApplications);

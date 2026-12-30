@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { ObjectId } from 'mongodb';
 import { getDb } from '../config/database.js';
 import { loadEnv } from '../config/env.js';
 import { fail, ok, HttpError } from '../utils/http.js';
@@ -7,7 +8,7 @@ import { findPartnerAccount, publicPartner, verifyPartnerAccount } from '../serv
 import { ADMIN_COOKIE, PARTNER_COOKIE, SESSION_TTL_MS, createAdminSession, createPartnerSession, revokeAdminSession, revokePartnerSession, revokeAllAdminSessions, revokeAllPartnerSessions, type SessionContext } from '../services/session-service.js';
 import { consumeActivationToken, createPasswordResetToken, consumePasswordResetToken } from '../services/token-service.js';
 import { sendMockEmail } from '../services/mail-service.js';
-import { hashToken } from '../utils/tokens.js';
+import { hashResetToken } from '../utils/tokens.js';
 import { verifyPassword } from '../utils/password.js';
 import { recordAudit } from '../services/audit-service.js';
 import { loginSchema, passwordChangeSchema, activateAccountSchema, forgotPasswordSchema, resetPasswordSchema } from '../validators/auth-validators.js';
@@ -22,7 +23,17 @@ function sessionContext(req: Request): SessionContext {
 function cookieOptions(req: Request) {
   const env = loadEnv();
   const production = env.NODE_ENV === 'production';
-  return { httpOnly: true, secure: production, sameSite: 'lax' as const, path: '/', maxAge: SESSION_TTL_MS, ...(production && env.CRM_FRONTEND_ORIGIN.startsWith('https://') ? { sameSite: 'none' as const } : {}) };
+  const forwardedProto = req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const https = env.CRM_FRONTEND_ORIGIN.startsWith('https://') || req.secure || forwardedProto === 'https';
+  // Fail secure: cookies are Secure in production and on any https request.
+  // Only an explicit development/test http setup gets a non-Secure cookie,
+  // so local http://localhost login keeps working.
+  const secure = production || https;
+  return { httpOnly: true, secure, sameSite: 'lax' as const, path: '/', maxAge: SESSION_TTL_MS, ...(secure && env.CRM_FRONTEND_ORIGIN.startsWith('https://') ? { sameSite: 'none' as const } : {}) };
+}
+
+function toObjectId(id: unknown): ObjectId | null {
+  return typeof id === 'string' && /^[a-f\d]{24}$/i.test(id) ? new ObjectId(id) : null;
 }
 
 export async function postLogin(req: Request, res: Response) {
@@ -81,15 +92,17 @@ export async function postChangePassword(req: Request, res: Response) {
   const user = req.user;
   if (!user) return fail(req, res, 401, 'UNAUTHENTICATED', 'Authentication required.');
   const collection = user.kind === 'super_admin' ? 'partnership_admin_users' : 'partner_accounts';
-  const idField = user.kind === 'super_admin' ? '_id' : '_id';
-  const doc = await db.collection(collection).findOne({ _id: user.id } as Record<string, unknown>);
+  const objectId = toObjectId(user.id);
+  if (!objectId) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
+  const doc = await db.collection(collection).findOne({ _id: objectId } as never);
   if (!doc || !doc.passwordHash) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
   const valid = await verifyPassword(parsed.data.currentPassword, doc.passwordHash);
   if (!valid) return fail(req, res, 401, 'INVALID_CREDENTIALS', 'Current password is incorrect.');
   const { hashPassword } = await import('../utils/password.js');
   const passwordHash = await hashPassword(parsed.data.newPassword);
   const now = new Date();
-  await db.collection(collection).updateOne({ _id: doc._id }, { $set: { passwordHash, updatedAt: now, passwordChangedAt: now } });
+  const updated = await db.collection(collection).updateOne({ _id: doc._id }, { $set: { passwordHash, updatedAt: now, passwordChangedAt: now } });
+  if (!updated.matchedCount) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
   if (user.kind === 'super_admin') await revokeAllAdminSessions(db, user.id, 'password_changed');
   else await revokeAllPartnerSessions(db, user.id, 'password_changed');
   await recordAudit({ action: user.kind === 'super_admin' ? 'admin_password_changed' : 'partner_password_changed', actorId: user.id, target: `${user.kind}:${user.id}`, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
@@ -149,19 +162,57 @@ export async function postResetPassword(req: Request, res: Response) {
   const parsed = resetPasswordSchema.safeParse(req.body);
   if (!parsed.success) return fail(req, res, 400, 'VALIDATION_ERROR', 'A valid token and new password are required.');
   const db = await getDb();
-  const adminClaim = await consumePasswordResetToken(db, 'partnership_password_resets', parsed.data.token);
-  const partnerClaim = adminClaim ? null : await consumePasswordResetToken(db, 'partner_password_resets', parsed.data.token);
-  const claim = adminClaim || partnerClaim;
-  if (!claim) return fail(req, res, 400, 'INVALID_TOKEN', 'Reset token is invalid, expired, or already used.');
-  const collection = adminClaim ? 'partnership_admin_users' : 'partner_accounts';
-  const doc = await db.collection(collection).findOne({ _id: claim.subjectId } as never);
-  if (!doc) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
+  // Peek at the token WITHOUT consuming it first: a missing account or an
+  // unhashable password must not burn the single-use token. The atomic claim
+  // still happens (in consumePasswordResetToken) before the password write,
+  // so concurrent replays cannot both succeed; if the write then fails, the
+  // claim is rolled back to pending.
+  const tokenHash = hashResetToken(parsed.data.token);
+  const candidates = [
+    { resetCollection: 'partnership_password_resets', collection: 'partnership_admin_users', isAdmin: true },
+    { resetCollection: 'partner_password_resets', collection: 'partner_accounts', isAdmin: false },
+  ] as const;
+  let subject: { resetCollection: string; collection: string; isAdmin: boolean; subjectId: string; doc: { _id: unknown } } | null = null;
+  for (const candidate of candidates) {
+    const reset = await db.collection(candidate.resetCollection).findOne({ tokenHash } as never);
+    if (!reset) continue;
+    if (reset.status !== 'pending' || new Date(reset.expiresAt).getTime() <= Date.now()) {
+      return fail(req, res, 400, 'INVALID_TOKEN', 'Reset token is invalid, expired, or already used.');
+    }
+    const subjectId = String(reset.subjectId || '');
+    const objectId = toObjectId(subjectId);
+    if (!objectId) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
+    const doc = await db.collection(candidate.collection).findOne({ _id: objectId } as never);
+    if (!doc) return fail(req, res, 404, 'NOT_FOUND', 'Account not found.');
+    subject = { ...candidate, subjectId, doc };
+    break;
+  }
+  if (!subject) return fail(req, res, 400, 'INVALID_TOKEN', 'Reset token is invalid, expired, or already used.');
   const { hashPassword } = await import('../utils/password.js');
-  const passwordHash = await hashPassword(parsed.data.password);
+  let passwordHash: string;
+  try {
+    passwordHash = await hashPassword(parsed.data.password);
+  } catch {
+    return fail(req, res, 400, 'VALIDATION_ERROR', 'Password must be at least 12 characters with uppercase, lowercase, and a number.');
+  }
+  const claim = await consumePasswordResetToken(db, subject.resetCollection, parsed.data.token);
+  if (!claim || String(claim.subjectId) !== subject.subjectId) {
+    return fail(req, res, 400, 'INVALID_TOKEN', 'Reset token is invalid, expired, or already used.');
+  }
   const now = new Date();
-  await db.collection(collection).updateOne({ _id: doc._id }, { $set: { passwordHash, updatedAt: now, passwordChangedAt: now } });
-  if (adminClaim) await revokeAllAdminSessions(db, claim.subjectId, 'password_reset');
-  else await revokeAllPartnerSessions(db, claim.subjectId, 'password_reset');
-  await recordAudit({ action: adminClaim ? 'admin_password_reset_completed' : 'partner_password_reset_completed', actorId: claim.subjectId, target: `${adminClaim ? 'admin' : 'account'}:${claim.subjectId}`, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
+  try {
+    const updated = await db.collection(subject.collection).updateOne({ _id: subject.doc._id } as never, { $set: { passwordHash, updatedAt: now, passwordChangedAt: now } } as never);
+    if (!updated.matchedCount) throw new Error('account vanished during reset');
+  } catch {
+    // Password was not changed: restore the token so the user can retry.
+    await db.collection(subject.resetCollection).updateOne(
+      { tokenHash, status: 'used' } as never,
+      { $set: { status: 'pending', updatedAt: new Date() }, $unset: { usedAt: '' } } as never,
+    ).catch(() => {});
+    return fail(req, res, 503, 'SERVICE_UNAVAILABLE', 'Password reset failed. Please try again.');
+  }
+  if (subject.isAdmin) await revokeAllAdminSessions(db, subject.subjectId, 'password_reset');
+  else await revokeAllPartnerSessions(db, subject.subjectId, 'password_reset');
+  await recordAudit({ action: subject.isAdmin ? 'admin_password_reset_completed' : 'partner_password_reset_completed', actorId: subject.subjectId, target: `${subject.isAdmin ? 'admin' : 'account'}:${subject.subjectId}`, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
   return ok(req, res, { reset: true, message: 'Password reset. Sign in with the new password.' });
 }
