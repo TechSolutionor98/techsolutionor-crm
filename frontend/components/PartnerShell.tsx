@@ -1,9 +1,9 @@
-﻿'use client';
+'use client';
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
-import { Activity, ChevronRight, FileText, LayoutDashboard, LogOut, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings, Users, X } from 'lucide-react';
+import { Activity, BriefcaseBusiness, ChevronRight, FileText, FolderKanban, LayoutDashboard, LogOut, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings, Target, Users, Wrench, X } from 'lucide-react';
 import type { PartnerProfile } from '../../shared/partner.js';
 import { hasPermission, type PermissionMatrix, type PermissionResource } from '@/lib/rbac-contracts';
 
@@ -18,6 +18,12 @@ const GROUPS: Array<{ label: string; items: NavItem[] }> = [
     { href: '/agent/sub-agents', label: 'Sub-Agents', icon: Users, resource: 'sub_agents', action: 'view' },
     { href: '/agent/network', label: 'Network', icon: Network, resource: 'network', action: 'view' },
   ] },
+  { label: 'CRM', items: [
+    { href: '/agent/leads', label: 'Leads', icon: Target, resource: 'leads', action: 'view' },
+    { href: '/agent/clients', label: 'Clients', icon: BriefcaseBusiness, resource: 'clients', action: 'view' },
+    { href: '/agent/services', label: 'Services', icon: Wrench, resource: 'services', action: 'view' },
+    { href: '/agent/projects', label: 'Projects', icon: FolderKanban, resource: 'projects', action: 'view' },
+  ] },
   { label: 'Account', items: [
     { href: '/agent/activity', label: 'Activity', icon: Activity, resource: 'activity', action: 'view' },
     { href: '/agent/settings', label: 'Settings', icon: Settings, resource: 'settings', action: 'view' },
@@ -30,6 +36,12 @@ const SUB_AGENT_GROUPS: Array<{ label: string; items: NavItem[] }> = [
   ] },
   { label: 'Partnership', items: [
     { href: '/sub-agent/applications', label: 'Applications', icon: FileText, resource: 'applications', action: 'view' },
+  ] },
+  { label: 'CRM', items: [
+    { href: '/sub-agent/leads', label: 'Leads', icon: Target, resource: 'leads', action: 'view' },
+    { href: '/sub-agent/clients', label: 'Clients', icon: BriefcaseBusiness, resource: 'clients', action: 'view' },
+    { href: '/sub-agent/services', label: 'Services', icon: Wrench, resource: 'services', action: 'view' },
+    { href: '/sub-agent/projects', label: 'Projects', icon: FolderKanban, resource: 'projects', action: 'view' },
   ] },
   { label: 'Account', items: [
     { href: '/sub-agent/settings', label: 'Settings', icon: Settings, resource: 'settings', action: 'view' },

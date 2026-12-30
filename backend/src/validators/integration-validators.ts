@@ -12,7 +12,7 @@ export const integrationRequestSchema = z.object({
   country: z.string().min(2),
   submittedAt: z.string().datetime(),
   emailVerified: z.boolean(),
-  website: z.string().url().or(z.literal('')),
+  website: z.string().url().or(z.literal('')).optional(),
   emailVerifiedAt: z.string().optional(),
   companyName: z.string().optional(),
   jobTitle: z.string().optional(),
@@ -35,7 +35,7 @@ export const integrationRequestSchema = z.object({
     accountNumber: z.string().min(1),
     currency: z.string().min(1),
     bankCountry: z.string().optional(),
-    iban: z.string().regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/).optional(),
-    swift: z.string().regex(/^[A-Z0-9]{8}(?:[A-Z0-9]{3})?$/).optional(),
+    iban: z.string().regex(/^(?:[A-Z]{2}\d{2}[A-Z0-9]{11,30})?$/).optional(),
+    swift: z.string().regex(/^(?:[A-Z0-9]{8}(?:[A-Z0-9]{3})?)?$/).optional(),
   }),
 });

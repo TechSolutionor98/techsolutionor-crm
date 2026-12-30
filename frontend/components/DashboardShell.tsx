@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, BriefcaseBusiness, FileText, LayoutDashboard, LogOut, MailCheck, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, UserRound, Users, X } from 'lucide-react';
+import { Activity, BriefcaseBusiness, FileText, FolderKanban, LayoutDashboard, LogOut, MailCheck, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings, ShieldCheck, Target, UserRound, Users, Wrench, X } from 'lucide-react';
 import { useState } from 'react';
 import type { AdminUser } from '@/lib/admin-auth';
 import { NAV_PERMISSIONS, hasPermission, type PermissionMatrix } from '@/lib/rbac-contracts';
@@ -14,6 +14,12 @@ const groups = [
     { href: '/admin/agents', label: 'Agents', icon: UserRound },
     { href: '/admin/sub-agents', label: 'Sub-Agents', icon: Users },
     { href: '/admin/network', label: 'Agent network', icon: Network },
+  ] },
+  { label: 'CRM', items: [
+    { href: '/admin/leads', label: 'Leads', icon: Target },
+    { href: '/admin/clients', label: 'Clients', icon: BriefcaseBusiness },
+    { href: '/admin/services', label: 'Services', icon: Wrench },
+    { href: '/admin/projects', label: 'Projects', icon: FolderKanban },
   ] },
   { label: 'Account management', items: [
     { href: '/admin/accounts', label: 'Partner accounts', icon: BriefcaseBusiness },
@@ -55,7 +61,7 @@ export function DashboardShell({ admin, permissions, children }: { admin: AdminU
       {!collapsed && <div className="border-t border-white/10 px-4 py-3 text-xs leading-5 text-emerald-100/70">Approvals, account creation, and invitations are separate manual actions.</div>}
     </aside>
     <div className={`min-h-screen transition-[padding] duration-200 motion-reduce:transition-none ${collapsed ? 'lg:pl-[76px]' : 'lg:pl-[264px]'}`}>
-      <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6"><button type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} className="focus-ring rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"><Menu size={19} aria-hidden="true" /></button><button type="button" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} className="focus-ring hidden rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:inline-flex">{collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}</button><span className="hidden text-sm font-medium text-slate-500 sm:inline">Partnership operations</span><div className="ml-auto flex min-w-0 items-center gap-3"><div className="hidden min-w-0 text-right sm:block"><p className="max-w-56 truncate text-sm font-semibold text-slate-900">{admin.name}</p><p className="text-[11px] text-slate-500">Super Admin</p></div><button type="button" onClick={() => void logout()} disabled={busy} className="focus-ring inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><LogOut size={15} aria-hidden="true" /><span className="hidden xs:inline">{busy ? 'Signing out…' : 'Log out'}</span></button></div></header>
+      <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6"><button type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} className="focus-ring rounded-lg p-2 text-slate-700 hover:bg-slate-100 lg:hidden"><Menu size={19} aria-hidden="true" /></button><button type="button" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} className="focus-ring hidden rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:inline-flex">{collapsed ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}</button><span className="hidden text-sm font-medium text-slate-500 sm:inline">Partnership operations</span><div className="ml-auto flex min-w-0 items-center gap-3"><div className="hidden min-w-0 text-right sm:block"><p className="max-w-56 truncate text-sm font-semibold text-slate-900">{admin.name}</p><p className="text-[11px] text-slate-500">Super Admin</p></div><button type="button" onClick={() => void logout()} disabled={busy} className="focus-ring inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"><LogOut size={15} aria-hidden="true" /><span className="hidden xs:inline">{busy ? 'Signing outâ€¦' : 'Log out'}</span></button></div></header>
       {error && <div role="alert" className="mx-4 mt-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-900 sm:mx-6">{error}</div>}
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
     </div>

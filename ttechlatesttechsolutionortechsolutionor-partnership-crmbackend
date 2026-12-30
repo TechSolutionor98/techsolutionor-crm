@@ -1,0 +1,73 @@
+warning: in the working copy of 'backend/.env.example', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/package-lock.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/config/env.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/controllers/auth-controller.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/middlewares/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/routes/auth-routes.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/account-management-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/admin-dashboard-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/application-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/invitation-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/mail-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/partner-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/src/services/token-service.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/integration.test.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'backend/tests/setup.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/app/agent/settings/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/app/agent/sub-agents/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/app/login/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/app/sub-agent/settings/page.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/AccountsManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/ActivityManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/AdminOverview.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/ApplicationsManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/DashboardShell.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/InvitationsManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/NetworkManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/PartnerShell.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/components/SettingsManager.tsx', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/middleware.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/next.config.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'frontend/tsconfig.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'shared/crm-contracts.ts', LF will be replaced by CRLF the next time Git touches it
+ backend/.env.example                               |    8 [32m+[m
+ backend/package-lock.json                          | 6587 [32m++++++++++[m[31m----------[m
+ backend/package.json                               |   73 [32m+[m[31m-[m
+ backend/src/config/env.ts                          |    6 [32m+[m
+ backend/src/controllers/auth-controller.ts         |   23 [32m+[m[31m-[m
+ backend/src/middlewares/auth.ts                    |   12 [32m+[m[31m-[m
+ backend/src/routes/auth-routes.ts                  |    4 [32m+[m[31m-[m
+ backend/src/services/account-management-service.ts |    4 [32m+[m[31m-[m
+ backend/src/services/admin-dashboard-service.ts    |    8 [32m+[m[31m-[m
+ backend/src/services/application-service.ts        |   15 [32m+[m[31m-[m
+ backend/src/services/crm-service.ts                |    8 [32m+[m[31m-[m
+ backend/src/services/integration-service.ts        |   10 [32m+[m[31m-[m
+ backend/src/services/invitation-service.ts         |   14 [32m+[m[31m-[m
+ backend/src/services/mail-service.ts               |   61 [32m+[m[31m-[m
+ backend/src/services/partner-service.ts            |   10 [32m+[m[31m-[m
+ backend/src/services/token-service.ts              |   13 [31m-[m
+ backend/src/validators/integration-validators.ts   |    6 [32m+[m[31m-[m
+ backend/tests/admin.test.ts                        |    2 [32m+[m[31m-[m
+ backend/tests/integration.test.ts                  |   49 [32m+[m[31m-[m
+ backend/tests/partner.test.ts                      |    4 [32m+[m[31m-[m
+ backend/tests/setup.ts                             |    9 [32m+[m[31m-[m
+ frontend/app/admin/roles/page.tsx                  |   89 [32m+[m[31m-[m
+ frontend/app/agent/settings/page.tsx               |    4 [32m+[m[31m-[m
+ frontend/app/agent/sub-agents/page.tsx             |    4 [32m+[m[31m-[m
+ frontend/app/login/page.tsx                        |   38 [32m+[m[31m-[m
+ frontend/app/sub-agent/settings/page.tsx           |    4 [32m+[m[31m-[m
+ frontend/components/AccountsManager.tsx            |   11 [32m+[m[31m-[m
+ frontend/components/ActivityManager.tsx            |    5 [32m+[m[31m-[m
+ frontend/components/AdminOverview.tsx              |   11 [32m+[m[31m-[m
+ frontend/components/ApplicationsManager.tsx        |   16 [32m+[m[31m-[m
+ frontend/components/DashboardShell.tsx             |   10 [32m+[m[31m-[m
+ frontend/components/InvitationsManager.tsx         |    5 [32m+[m[31m-[m
+ frontend/components/NetworkManager.tsx             |    5 [32m+[m[31m-[m
+ frontend/components/PartnerShell.tsx               |   16 [32m+[m[31m-[m
+ frontend/components/SettingsManager.tsx            |    5 [32m+[m[31m-[m
+ frontend/middleware.ts                             |   22 [32m+[m[31m-[m
+ frontend/next.config.ts                            |    9 [32m+[m[31m-[m
+ frontend/tsconfig.json                             |   33 [32m+[m[31m-[m
+ shared/crm-contracts.ts                            |    4 [32m+[m[31m-[m
+ 39 files changed, 3694 insertions(+), 3523 deletions(-)

@@ -1,4 +1,4 @@
-﻿import type { Db } from 'mongodb';
+import type { Db } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { escapeRegex } from './application-mapping.js';
 import { isApplicantType, isPartnershipCategory } from './partnership-categories.js';
@@ -138,7 +138,7 @@ export async function updatePartnerAccount(db: Db, id: string, body: Record<stri
   const result = await accounts.updateOne({ _id: objectId, updatedAt: current.updatedAt } as never, update as never);
   if (!result.modifiedCount) throw new HttpError(409, 'CONCURRENT_UPDATE', 'This account changed during your edit. Refresh and try again.');
   if (changes.status && ['suspended', 'disabled'].includes(String((changes.status as { to: string }).to))) {
-    await db.collection('partner_sessions').updateMany({ accountId: objectId, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: String((changes.status as { to: string }).to) } } as never);
+    await db.collection('partner_sessions').updateMany({ accountId: id, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: String((changes.status as { to: string }).to) } } as never);
   }
   const updated = await accounts.findOne({ _id: objectId } as never);
   return { item: updated, auditAction: changes.status ? 'partner_account_status_changed' : 'partner_account_updated', auditTarget: `account:${id}`, auditDetails: changes };

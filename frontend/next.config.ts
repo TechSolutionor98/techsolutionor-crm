@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
@@ -8,5 +9,11 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: __dirname,
 };
 
-export default nextConfig;
+export default {
+  ...nextConfig,
+  webpack: (config) => {
+    config.resolve.alias['@shared'] = path.resolve(__dirname, '../shared');
+    return config;
+  },
+} as NextConfig;
 

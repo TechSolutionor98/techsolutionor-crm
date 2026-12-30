@@ -1,4 +1,4 @@
-﻿// Local orchestration only. All credentials stay out of source and command lines.
+// Local orchestration only. All credentials stay out of source and command lines.
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -65,6 +65,8 @@ function main(mode) {
           const message=await simpleParser(stream);
           const to=session.envelope.rcptTo[0].address.toLowerCase();
           const code=message.text?.match(/verification code is (\d{6})/i)?.[1];
+          const activationMatch=(message.text||'').match(/http:\/\/localhost:3010\/activate\?token=[a-f0-9]{64}/i);
+          if(activationMatch && /^[\w.+-]{1,80}@[\w.-]+\.test$/.test(to)){ const activationLink=activationMatch[0]; const activationFile=path.join(local,to+'.activation'); fs.writeFileSync(activationFile,activationLink); setTimeout(()=>{if (fs.existsSync(activationFile) && fs.readFileSync(activationFile,'utf8')===activationLink) fs.unlinkSync(activationFile)},600000).unref(); }
           if(code && /^[\w.+-]{1,80}@[\w.-]+\.test$/.test(to)){
             const file=path.join(local,to+'.otp');
             fs.writeFileSync(file,code);

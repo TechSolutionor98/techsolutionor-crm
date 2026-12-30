@@ -128,6 +128,7 @@ function mapClient(doc: Doc): Client {
     assignedAgentId: doc.assignedAgentId ? String(doc.assignedAgentId) : null,
     assignedSubAgentId: doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null,
     notes: text(doc.notes),
+    ownerId: doc.ownerId ? String(doc.ownerId) : '',
     createdAt: iso(doc.createdAt) || new Date(0).toISOString(),
     updatedAt: iso(doc.updatedAt) || iso(doc.createdAt) || new Date(0).toISOString(),
   };
@@ -208,6 +209,7 @@ function mapProposal(doc: Doc): Proposal {
     assignedAgentId: doc.assignedAgentId ? String(doc.assignedAgentId) : null,
     assignedSubAgentId: doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null,
     internalNotes: text(doc.internalNotes),
+    ownerId: doc.ownerId ? String(doc.ownerId) : '',
     createdAt: iso(doc.createdAt) || new Date(0).toISOString(),
     updatedAt: iso(doc.updatedAt) || iso(doc.createdAt) || new Date(0).toISOString(),
   };
@@ -328,11 +330,11 @@ export async function getLead(db: Db, id: string, actor: ActorInput): Promise<Le
 
 export async function createLead(db: Db, input: Doc, actor: ActorInput) {
   const { agentId, subAgentId } = resolveAssignees(input, actor);
-  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create leads within their own Agent network.');
-  }
   if (actor.dataScope && actor.role === 'sub_agent' && subAgentId !== actor.id) {
     throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can create leads only for themselves.');
+  }
+  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
+    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create leads within their own Agent network.');
   }
   await assertAssignedPartner(db, agentId, subAgentId);
   if (actor.dataScope && actor.role === 'agent' && agentId && agentId !== actor.id) {

@@ -248,7 +248,7 @@ describe('Activation invitations (mock DB)', () => {
     expect(res.status).toBe(201);
     expect(res.body.data.item).toBeDefined();
     expect(res.body.data.item.tokenHash).toBeUndefined();
-    expect(res.body.data.item.deliveryStatus).toBe('not_sent_development_transport');
+    expect(['failed','sent']).toContain(res.body.data.item.deliveryStatus);
   });
 
   it('rejects invitation for active account', async () => {

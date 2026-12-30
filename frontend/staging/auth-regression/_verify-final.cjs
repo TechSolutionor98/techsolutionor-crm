@@ -1,0 +1,15 @@
+const fs=require('fs'),path=require('path'),os=require('os'),{execFileSync}=require('child_process');
+const root=process.cwd();
+const staging=path.join(root,'staging/auth-regression');
+const check=path.join(staging,'_typecheck');
+fs.rmSync(check,{recursive:true,force:true});
+fs.mkdirSync(path.join(check,'components'),{recursive:true});
+fs.mkdirSync(path.join(check,'lib'),{recursive:true});
+for(const f of ['AdminDataTable.tsx','StatusPill.tsx','AccessibleDialog.tsx']) fs.copyFileSync(path.join(root,'components',f),path.join(check,'components',f));
+fs.copyFileSync(path.join(root,'lib','admin-client.ts'),path.join(check,'lib','admin-client.ts'));
+fs.copyFileSync(path.join(root,'tsconfig.json'),path.join(check,'tsconfig.json'));
+for(const f of ['AccountsManager.tsx','ApplicationsManager.tsx']) fs.copyFileSync(path.join(staging,'final',f),path.join(check,'components',f));
+const cfg={compilerOptions:{target:'ES2017',lib:['dom','dom.iterable','esnext'],skipLibCheck:true,strict:true,noEmit:true,esModuleInterop:true,module:'esnext',moduleResolution:'bundler',resolveJsonModule:true,isolatedModules:true,jsx:'preserve',baseUrl:'.',paths:{'@/*':['./*']}},include:['components/AccountsManager.tsx','components/ApplicationsManager.tsx']};
+fs.writeFileSync(path.join(check,'tsconfig.json'),JSON.stringify(cfg,null,2));
+const r=execFileSync(process.execPath,[path.join(root,'node_modules/typescript/bin/tsc'),'-p',check],{encoding:'utf8',stdio:'pipe'});
+console.log(r);

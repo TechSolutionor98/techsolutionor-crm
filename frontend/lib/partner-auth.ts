@@ -1,8 +1,9 @@
-﻿import { cookies } from 'next/headers';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { PartnerProfile } from '../../shared/partner.js';
 
 const PARTNER_COOKIE = 'partnership_agent_session';
+const LOGIN_PATH: Record<'agent' | 'sub_agent', string> = { agent: '/agent/login', sub_agent: '/sub-agent/login' };
 const BACKEND_URL = process.env.CRM_EXPRESS_URL || 'http://127.0.0.1:5000';
 
 export type PartnerSessionUser = { id: string; name: string; email: string; role: 'agent' | 'sub_agent'; status: string };
@@ -30,7 +31,7 @@ export async function getPartnerUserFromCookies(): Promise<PartnerSessionUser | 
 export async function requirePartnerProfile(role: 'agent' | 'sub_agent'): Promise<PartnerProfile> {
   const store = await cookies();
   const raw = store.get(PARTNER_COOKIE)?.value;
-  if (!raw) redirect(`/${role}/login`);
+  if (!raw) redirect(LOGIN_PATH[role]);
   let profile: PartnerProfile | null = null;
   try {
     const upstream = await fetch(`${BACKEND_URL}/api/partner/me`, {
@@ -44,6 +45,6 @@ export async function requirePartnerProfile(role: 'agent' | 'sub_agent'): Promis
   } catch {
     profile = null;
   }
-  if (!profile) redirect(`/${role}/login`);
+  if (!profile) redirect(LOGIN_PATH[role]);
   return profile;
 }

@@ -1,4 +1,4 @@
-﻿import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createCipheriv, createHmac, randomBytes } from 'node:crypto';
 import { createApp } from '../src/app.js';
@@ -262,6 +262,53 @@ describe('Website-to-CRM integration (mock DB, isolated)', () => {
     expect(visible!.sourceSystem).toBe('techsolutionor-website');
   });
 
+  it('accepts a realistic website submission with empty optional bank fields and omitted category fields', async () => {
+    const sourceApplicationId = randomBytes(12).toString('hex');
+    const submittedAt = new Date().toISOString();
+    const payload = {
+      sourceApplicationId,
+      applicationReference: 'TSW-' + sourceApplicationId.toUpperCase(),
+      applicantType: 'company',
+      categoryId: 'agency-referral',
+      partnerModel: 'Agency & Referral Partner',
+      fullName: 'Website Applicant',
+      email: 'website.applicant@example.test',
+      phone: '+92 300 0000000',
+      country: 'Pakistan',
+      submittedAt,
+      emailVerified: true,
+      emailVerifiedAt: submittedAt,
+      website: '',
+      companyName: 'Website Applicant Ltd',
+      jobTitle: 'Owner',
+      companyProfile: { companySize: '11\u201350 people', registrationNumber: '', businessAddress: '' },
+      acknowledgements: { acceptsTerms: true, confirmsAuthority: true, acceptsPrivacy: true },
+      electronicSignature: { method: 'drawn-signature', imageDataUrl: PNG, signedAt: submittedAt },
+      categoryData: { existingClientNetwork: 'Regional agencies' },
+      bankDetails: { bankName: 'Test Bank', accountHolder: 'Website Applicant', accountNumber: '0011223344', iban: '', swift: '', bankCountry: 'Pakistan', currency: 'PKR' },
+    };
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', wireKey, iv);
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+    const raw = Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
+    const timestamp = String(Date.now());
+    const nonce = freshNonce();
+    const signature = createHmac('sha256', key).update(timestamp + '.' + nonce + '.').update(raw).digest('hex');
+    const res = await request(app)
+      .post('/api/integrations/partnership/applications')
+      .set('content-type', 'application/octet-stream')
+      .set('x-partnership-timestamp', timestamp)
+      .set('x-partnership-nonce', nonce)
+      .set('x-partnership-signature', signature)
+      .send(raw);
+    expect(res.status).toBe(201);
+    expect(res.body.ok).toBe(true);
+    expect(db.collection('partner_applications').docs).toHaveLength(1);
+    const doc = db.collection('partner_applications').docs[0];
+    expect(doc.applicationReference).toBe(payload.applicationReference);
+    expect(doc.bankDetails.iban).toBe('');
+    expect(doc.categoryData).toEqual({ existingClientNetwork: 'Regional agencies' });
+  });
   it('writes audit event for successful delivery', async () => {
     const signed = buildPayload();
     const res = await post(signed);

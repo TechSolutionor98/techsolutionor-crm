@@ -12,6 +12,12 @@ const envSchema = z.object({
   PARTNERSHIP_CRM_INTEGRATION_SECRET: z.string().regex(/^[a-f\d]{64}$/i).or(z.literal('')).default(''),
   PARTNERSHIP_CRM_INTEGRATION_ENABLED: z.enum(['true', 'false']).default('false'),
   SWAGGER_ENABLED: z.enum(['true', 'false']).default('true'),
+  SMTP_HOST: z.string().min(1).default('127.0.0.1'),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(2526),
+  SMTP_SECURE: z.enum(['true', 'false']).default('false'),
+  SMTP_USER: z.string().default(''),
+  SMTP_PASS: z.string().default(''),
+  SMTP_FROM: z.string().default('Tech Solutionor Partnership CRM <local@example.test>'),
 });
 
 export type Env = z.infer<typeof envSchema>;

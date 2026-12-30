@@ -1,4 +1,4 @@
-import type { Db } from 'mongodb';
+import { ObjectId, type Db } from 'mongodb';
 import { applyOverrides, permissionsForRole, sanitizeOverrides, type PermissionMatrix, type PermissionOverrides, type Role } from '../../../shared/index.js';
 
 export type PermissionDoc = {
@@ -18,7 +18,10 @@ export async function getEffectivePartnerPermissions(db: Db, role: Role, account
 }
 
 export async function getPartnerAccountPermissions(db: Db, accountId: string): Promise<PermissionMatrix | null> {
-  const account = await db.collection('partner_accounts').findOne({ _id: accountId } as never) as unknown as { role: Role; permissionOverrides?: PermissionOverrides } | null;
+  const accountObjectId = /^[a-f\d]{24}$/i.test(accountId) ? new ObjectId(accountId) : null;
+  const account = accountObjectId
+    ? await db.collection('partner_accounts').findOne({ _id: accountObjectId } as never) as unknown as { role: Role; permissionOverrides?: PermissionOverrides } | null
+    : null;
   if (!account) return null;
   return getEffectivePartnerPermissions(db, account.role, account);
 }

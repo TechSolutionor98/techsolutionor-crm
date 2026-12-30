@@ -7,8 +7,8 @@ import { postLogin, postLogout, getSession, postChangePassword, postActivate, po
 export const authRouter = Router();
 
 authRouter.post('/login', authRateLimit, csrfProtection, postLogin);
-authRouter.post('/logout', csrfProtection, requireAuthenticated, postLogout);
-authRouter.get('/session', getSession);
+authRouter.post('/logout', csrfProtection, postLogout);
+authRouter.get('/session', requireAuthenticated, getSession);
 authRouter.post('/change-password', csrfProtection, requireAuthenticated, postChangePassword);
 authRouter.post('/activate', authRateLimit, csrfProtection, postActivate);
 authRouter.post('/forgot-password', authRateLimit, csrfProtection, postForgotPassword);

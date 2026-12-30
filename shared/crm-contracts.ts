@@ -1,4 +1,4 @@
-﻿// Shared contracts for the Leads & Clients and Services & Projects modules.
+// Shared contracts for the Leads & Clients and Services & Projects modules.
 // Dependency-free so these types are safe in browser and server bundles.
 
 export const LEAD_SOURCES = ['website', 'referral', 'campaign', 'manual', 'other'] as const;
@@ -88,6 +88,7 @@ export interface Client {
   assignedAgentId: string | null;
   assignedSubAgentId: string | null;
   notes: string;
+  ownerId: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -176,6 +177,7 @@ export interface Proposal {
   assignedAgentId: string | null;
   assignedSubAgentId: string | null;
   internalNotes: string;
+  ownerId: string;
   createdAt: string;
   updatedAt: string;
 }

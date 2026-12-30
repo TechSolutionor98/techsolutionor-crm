@@ -4,6 +4,7 @@ import { getDb } from '../config/database.js';
 import { loadEnv } from '../config/env.js';
 import { verifyIntegrationSignature } from '../utils/integration-signature.js';
 import { integrationRequestSchema } from '../validators/integration-validators.js';
+import { createLogger } from '../config/logger.js';
 import { PARTNERSHIP_CATEGORY_BY_ID } from '../../../shared/index.js';
 
 const WINDOW = 60_000;
@@ -30,6 +31,9 @@ export class IntegrationError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+
+const requestLogger = createLogger();
+
 export async function processPartnershipApplication(input: {
   raw: Buffer; timestamp: string; nonce: string; signature: string;
 }): Promise<IntegrationResult> {
@@ -50,7 +54,11 @@ export async function processPartnershipApplication(input: {
     parsed = JSON.parse(Buffer.concat([decoder.update(raw.subarray(28)), decoder.final()]).toString('utf8'));
   } catch { return badRequest(); }
   const result = integrationRequestSchema.safeParse(parsed);
-  if (!result.success) return badRequest();
+  if (!result.success) {
+    const fields = [...new Set(result.error.issues.map((issue) => issue.path.join('.')))].join(',');
+    requestLogger.warn({ event: 'integration_validation_rejected', fields }, 'Integration payload rejected');
+    return badRequest();
+  }
   const data = result.data;
   const category = PARTNERSHIP_CATEGORY_BY_ID[data.categoryId as keyof typeof PARTNERSHIP_CATEGORY_BY_ID];
   if (!category || data.partnerModel !== category.model) return badRequest();

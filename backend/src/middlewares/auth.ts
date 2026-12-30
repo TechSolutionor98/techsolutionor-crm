@@ -1,5 +1,5 @@
-﻿import type { NextFunction, Request, Response } from 'express';
-import type { Db } from 'mongodb';
+import type { NextFunction, Request, Response } from 'express';
+import { ObjectId, type Db } from 'mongodb';
 import { getDb } from '../config/database.js';
 import { hashToken } from '../utils/tokens.js';
 import { HttpError } from '../utils/http.js';
@@ -31,7 +31,9 @@ async function resolveSuperAdmin(db: Db, raw: string): Promise<AuthUser | null> 
   if (!session) return null;
   const adminUserId = session.adminUserId?.toString();
   if (!adminUserId) return null;
-  const user = await db.collection('partnership_admin_users').findOne({ _id: session.adminUserId, status: 'active' });
+  const adminObjectId = /^[a-f\d]{24}$/i.test(adminUserId) ? new ObjectId(adminUserId) : null;
+  if (!adminObjectId) return null;
+  const user = await db.collection('partnership_admin_users').findOne({ _id: adminObjectId, status: 'active' });
   if (!user) return null;
   await db.collection('partnership_admin_sessions').updateOne({ _id: session._id }, { $set: { lastUsedAt: new Date() } });
   return { kind: 'super_admin', id: adminUserId, name: user.name || '', email: user.email || '', role: 'super_admin', sessionId: session._id.toString() };
@@ -43,7 +45,9 @@ async function resolvePartner(db: Db, raw: string): Promise<AuthUser | null> {
   if (!session) return null;
   const accountId = session.accountId?.toString();
   if (!accountId) return null;
-  const account = await db.collection('partner_accounts').findOne({ _id: session.accountId });
+  const accountObjectId = /^[a-f\d]{24}$/i.test(accountId) ? new ObjectId(accountId) : null;
+  if (!accountObjectId) return null;
+  const account = await db.collection('partner_accounts').findOne({ _id: accountObjectId });
   if (!account || account.status !== 'active') return null;
   await db.collection('partner_sessions').updateOne({ _id: session._id }, { $set: { lastUsedAt: new Date() } });
   return { kind: 'partner', id: accountId, name: account.name || '', email: account.email || '', role: account.role === 'sub_agent' ? 'sub_agent' : 'agent', accountId, sessionId: session._id.toString() };

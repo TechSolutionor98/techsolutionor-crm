@@ -5,7 +5,7 @@ import { fail, ok, HttpError } from '../utils/http.js';
 import { authenticateAdmin, publicAdmin } from '../services/admin-auth-service.js';
 import { findPartnerAccount, publicPartner, verifyPartnerAccount } from '../services/account-service.js';
 import { ADMIN_COOKIE, PARTNER_COOKIE, SESSION_TTL_MS, createAdminSession, createPartnerSession, revokeAdminSession, revokePartnerSession, revokeAllAdminSessions, revokeAllPartnerSessions, type SessionContext } from '../services/session-service.js';
-import { createActivationToken, consumeActivationToken, createPasswordResetToken, consumePasswordResetToken } from '../services/token-service.js';
+import { consumeActivationToken, createPasswordResetToken, consumePasswordResetToken } from '../services/token-service.js';
 import { sendMockEmail } from '../services/mail-service.js';
 import { hashToken } from '../utils/tokens.js';
 import { verifyPassword } from '../utils/password.js';
@@ -52,21 +52,20 @@ export async function postLogin(req: Request, res: Response) {
 export async function postLogout(req: Request, res: Response) {
   const db = await getDb();
   const user = req.user;
+  // Logout is idempotent: expired, revoked, or otherwise invalid sessions still clear their
+  // cookies and return 200 so the browser never gets stuck on an authentication error screen.
+  const adminRaw = req.cookies?.[ADMIN_COOKIE] || '';
+  const partnerRaw = req.cookies?.[PARTNER_COOKIE] || '';
+  if (adminRaw) await revokeAdminSession(db, adminRaw, 'logout');
+  if (partnerRaw) await revokePartnerSession(db, partnerRaw, 'logout');
   if (user?.kind === 'super_admin') {
-    const raw = req.cookies?.[ADMIN_COOKIE];
-    if (raw) await revokeAdminSession(db, raw, 'logout');
     await recordAudit({ action: 'admin_logout', actorId: user.id, target: `admin:${user.id}`, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
-    res.clearCookie(ADMIN_COOKIE, cookieOptions(req));
-    return ok(req, res, { loggedOut: true });
-  }
-  if (user?.kind === 'partner') {
-    const raw = req.cookies?.[PARTNER_COOKIE];
-    if (raw) await revokePartnerSession(db, raw, 'logout');
+  } else if (user?.kind === 'partner') {
     await recordAudit({ action: 'partner_logout', actorId: user.id, target: `account:${user.id}`, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
-    res.clearCookie(PARTNER_COOKIE, cookieOptions(req));
-    return ok(req, res, { loggedOut: true });
   }
-  return fail(req, res, 401, 'UNAUTHENTICATED', 'Authentication required.');
+  res.clearCookie(ADMIN_COOKIE, cookieOptions(req));
+  res.clearCookie(PARTNER_COOKIE, cookieOptions(req));
+  return ok(req, res, { loggedOut: true });
 }
 
 export async function getSession(req: Request, res: Response) {
@@ -105,12 +104,25 @@ export async function postActivate(req: Request, res: Response) {
   const claim = await consumeActivationToken(db, parsed.data.token);
   if (!claim) return fail(req, res, 400, 'INVALID_TOKEN', 'Activation token is invalid, expired, or already used.');
   const account = await db.collection('partner_accounts').findOne({ _id: claim.accountId } as never);
-  if (!account) return fail(req, res, 404, 'NOT_FOUND', 'Partner account not found.');
-  if (account.status === 'suspended' || account.status === 'disabled') return fail(req, res, 403, 'ACCOUNT_RESTRICTED', 'This account cannot be activated.');
+  if (!account) { await claim.rollbackTokenClaim().catch(() => {}); return fail(req, res, 404, 'NOT_FOUND', 'Partner account not found.'); }
+  if (account.status !== 'pending_activation') { await claim.rollbackTokenClaim().catch(() => {}); return fail(req, res, 403, 'ACCOUNT_RESTRICTED', 'This account cannot be activated.'); }
   const { hashPassword } = await import('../utils/password.js');
-  const passwordHash = await hashPassword(parsed.data.password);
+  let passwordHash: string;
+  try {
+    passwordHash = await hashPassword(parsed.data.password);
+  } catch {
+    await claim.rollbackTokenClaim().catch(() => {});
+    return fail(req, res, 400, 'VALIDATION_ERROR', 'Password must be at least 12 characters with uppercase, lowercase, and a number.');
+  }
   const now = new Date();
-  await db.collection('partner_accounts').updateOne({ _id: account._id }, { $set: { passwordHash, status: 'active', activatedAt: now, updatedAt: now } });
+  const activated = await db.collection('partner_accounts').updateOne(
+    { _id: account._id, status: 'pending_activation' } as never,
+    { $set: { passwordHash, status: 'active', activatedAt: now, updatedAt: now } } as never
+  );
+  if (!activated.matchedCount || !activated.modifiedCount) {
+    await claim.rollbackTokenClaim().catch(() => {});
+    return fail(req, res, 409, 'CONCURRENT_UPDATE', 'Account could not be activated. Please try again.');
+  }
   await recordAudit({ action: 'partner_account_activated', actorId: account._id.toString(), target: `account:${account._id}`, details: { email: account.email }, ipAddress: sessionContext(req).ipAddress, requestId: req.requestId });
   return ok(req, res, { activated: true, email: account.email });
 }

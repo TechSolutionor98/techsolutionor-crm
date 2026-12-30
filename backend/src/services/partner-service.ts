@@ -1,4 +1,4 @@
-﻿import type { Db } from 'mongodb';
+﻿import { ObjectId } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import {
   hasPermission,
@@ -74,7 +74,7 @@ export async function getPartnerProfile(db: Db, actor: AuthUser): Promise<Partne
 async function scopedAccountIds(db: Db, actor: AuthUser): Promise<string[]> {
   if (actor.kind !== 'partner') return [];
   if (actor.role === 'sub_agent') return [actor.accountId];
-  const children = await db.collection('partner_accounts').find({ parentAgentId: actor.accountId, role: 'sub_agent' } as never, { projection: { _id: 1 } } as never).toArray() as unknown as Doc[];
+  const children = await db.collection('partner_accounts').find({ parentAgentId: toObjectId(actor.accountId), role: 'sub_agent' } as never, { projection: { _id: 1 } } as never).toArray() as unknown as Doc[];
   return [actor.accountId, ...children.map((c) => String(c._id))];
 }
 async function scopedApplicationIds(db: Db, actor: AuthUser): Promise<string[]> {
@@ -105,7 +105,7 @@ export async function listPartnerApplications(db: Db, actor: AuthUser, params: R
 }
 export async function getPartnerOverview(db: Db, actor: AuthUser): Promise<PartnerOverview> {
   const acc = db.collection('partner_accounts');
-  const subFilter = actor.kind === 'partner' && actor.role === 'agent' ? { parentAgentId: actor.accountId, role: 'sub_agent' } : null;
+  const subFilter = actor.kind === 'partner' && actor.role === 'agent' ? { parentAgentId: toObjectId(actor.accountId), role: 'sub_agent' } : null;
   const subAgents = subFilter ? await acc.find(subFilter as never).sort({ createdAt: -1 }).limit(50).toArray() as unknown as Doc[] : [];
   const appIds = await scopedApplicationIds(db, actor);
   const appsCol = db.collection('partner_applications');
@@ -149,7 +149,7 @@ export async function getPartnerOverview(db: Db, actor: AuthUser): Promise<Partn
 export async function listOwnedSubAgents(db: Db, actor: AuthUser, params: Record<string, string>): Promise<{ items: PartnerSubAgent[]; page: number; limit: number; total: number; pages: number }> {
   if (actor.kind !== 'partner' || actor.role !== 'agent') throw new HttpError(403, 'FORBIDDEN', 'Only Agents can manage Sub-Agents.');
   const { page, limit, skip } = pagination(params);
-  const query: Record<string, unknown> = { parentAgentId: actor.accountId, role: 'sub_agent' };
+  const query: Record<string, unknown> = { parentAgentId: toObjectId(actor.accountId), role: 'sub_agent' };
   if (params.status && ACCOUNT_STATUSES.includes(params.status as any)) query.status = params.status;
   if (params.q) {
     const regex = new RegExp(escapeRegex(params.q.trim().slice(0, 120)), 'i');
@@ -210,7 +210,7 @@ export async function updateOwnedSubAgent(db: Db, agent: AuthUser, subId: string
   const result = await db.collection('partner_accounts').updateOne({ _id: toObjectId(subId), updatedAt: sub.updatedAt } as never, update as never);
   if (!result.modifiedCount) throw new HttpError(409, 'CONCURRENT_UPDATE', 'This account changed during your edit. Refresh and try again.');
   if (updates.status === 'suspended' || updates.status === 'disabled') {
-    await db.collection('partner_sessions').updateMany({ accountId: toObjectId(subId), revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: String(updates.status) } } as never);
+    await db.collection('partner_sessions').updateMany({ accountId: subId, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: String(updates.status) } } as never);
   }
   const updated = await loadAccount(db, subId);
   return { item: subAgentView(updated) };
@@ -269,7 +269,7 @@ export async function listPartnerActivity(db: Db, actor: AuthUser, params: Recor
 export async function getPartnerSettings(db: Db, actor: AuthUser): Promise<PartnerSettings> {
   const accountId = actor.kind === 'partner' ? actor.accountId : actor.id;
   const account = await loadAccount(db, accountId);
-  const sessions = await db.collection('partner_sessions').find({ accountId: new ObjectId(accountId), expiresAt: { $gt: new Date() }, revokedAt: { $exists: false } } as never, { projection: { createdAt: 1, lastUsedAt: 1, expiresAt: 1, userAgent: 1 } } as never).sort({ lastUsedAt: -1 }).limit(20).toArray() as unknown as Doc[];
+  const sessions = await db.collection('partner_sessions').find({ accountId: accountId, expiresAt: { $gt: new Date() }, revokedAt: { $exists: false } } as never, { projection: { createdAt: 1, lastUsedAt: 1, expiresAt: 1, userAgent: 1 } } as never).sort({ lastUsedAt: -1 }).limit(20).toArray() as unknown as Doc[];
   return {
     profile: { id: String(account._id), name: account.name || '', email: account.email || '', role: account.role, accountReference: account.accountReference },
     sessions: sessions.map((s) => ({
@@ -280,7 +280,7 @@ export async function getPartnerSettings(db: Db, actor: AuthUser): Promise<Partn
       expiresAt: iso(s.expiresAt),
       device: s.userAgent || 'Unknown browser',
     })),
-    configuration: { invitationMode: 'Development recording only — no email is sent', passwordChangesRequireCurrentPassword: true },
+    configuration: { invitationMode: 'Development recording only � no email is sent', passwordChangesRequireCurrentPassword: true },
   };
 }
 export async function updatePartnerProfile(db: Db, accountId: string, nameInput: string) {
@@ -293,13 +293,13 @@ export async function updatePartnerProfile(db: Db, accountId: string, nameInput:
 }
 export async function revokeOwnPartnerSession(db: Db, accountId: string, sessionId: string) {
   const oid = toObjectId(sessionId);
-  const result = await db.collection('partner_sessions').updateOne({ _id: oid, accountId: toObjectId(accountId), revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: 'revoked_by_owner' } } as never);
+  const result = await db.collection('partner_sessions').updateOne({ _id: oid, accountId: accountId, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: 'revoked_by_owner' } } as never);
   if (!result.modifiedCount) throw new HttpError(404, 'NOT_FOUND', 'Session not found.');
   return { revoked: true };
 }
 export async function getPartnerNetwork(db: Db, actor: AuthUser) {
   if (actor.kind === 'partner' && actor.role === 'agent') {
-    const children = await db.collection('partner_accounts').find({ parentAgentId: actor.accountId, role: 'sub_agent' } as never).sort({ name: 1 }).toArray() as unknown as Doc[];
+    const children = await db.collection('partner_accounts').find({ parentAgentId: toObjectId(actor.accountId), role: 'sub_agent' } as never).sort({ name: 1 }).toArray() as unknown as Doc[];
     const account = await loadAccount(db, actor.accountId);
     return {
       items: [{

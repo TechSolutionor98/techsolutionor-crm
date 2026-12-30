@@ -1,8 +1,10 @@
-﻿import type { Db } from 'mongodb';
+import type { Db } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { escapeRegex } from './application-mapping.js';
 import { HttpError } from '../utils/http.js';
 import { randomBytes, createHash } from 'node:crypto';
+import { loadEnv } from '../config/env.js';
+import { sendActivationEmail } from './mail-service.js';
 
 const INVITATION_TTL_MS = 72 * 60 * 60 * 1000;
 
@@ -51,11 +53,17 @@ export async function initiateInvitation(db: Db, body: Record<string, unknown>, 
   await invitations.updateMany({ accountId, status: 'pending', expiresAt: { $lte: now } } as never, { $set: { status: 'expired', expiredAt: now, updatedAt: now } } as never);
   const current = await invitations.findOne({ accountId, status: 'pending', expiresAt: { $gt: now } } as never);
   const rawToken = randomBytes(32).toString('hex');
-  const doc = { accountId, tokenHash: createHash('sha256').update(rawToken).digest('hex'), status: 'pending', deliveryStatus: 'not_sent_development_transport', createdAt: now, expiresAt: new Date(now.getTime() + INVITATION_TTL_MS), createdBy: actorId, updatedAt: now, demoRecord: false };
+  const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS);
+  const doc = { accountId, tokenHash: createHash('sha256').update(rawToken).digest('hex'), status: 'pending', deliveryStatus: 'failed' as const, createdAt: now, expiresAt, createdBy: actorId, updatedAt: now, demoRecord: false };
   try {
     if (current) await invitations.updateOne({ _id: current._id, status: 'pending' } as never, { $set: { status: 'revoked', revokedAt: now, updatedAt: now } } as never);
     const inserted = await invitations.insertOne(doc as never);
-    return { item: { id: inserted.insertedId.toString(), accountId: accountIdText, status: 'pending', deliveryStatus: doc.deliveryStatus, createdAt: now, expiresAt: doc.expiresAt }, notice: 'Invitation recorded in development mode. No email was sent and no activation link was exposed.', auditAction: current ? 'activation_invitation_resent' : 'activation_invitation_initiated', auditTarget: `invitation:${inserted.insertedId}`, auditDetails: { accountId: accountIdText, deliveryStatus: doc.deliveryStatus, previousInvitationRevoked: Boolean(current) } };
+    const activationUrl = `${loadEnv().CRM_FRONTEND_ORIGIN.replace(/\/+$/, '')}/activate?token=${rawToken}`;
+    const deliveryStatus = await sendActivationEmail(String(account.email || ''), activationUrl, expiresAt);
+    if (deliveryStatus === 'sent') {
+      await invitations.updateOne({ _id: inserted.insertedId } as never, { $set: { deliveryStatus: 'sent', updatedAt: new Date() } } as never);
+    }
+    return { item: { id: inserted.insertedId.toString(), accountId: accountIdText, status: 'pending', deliveryStatus, createdAt: now, expiresAt }, notice: deliveryStatus === 'sent' ? 'Invitation email sent. The recipient can use the secure activation link in the email to set a password.' : 'Invitation recorded but email delivery failed. Check SMTP configuration and resend the invitation.', auditAction: current ? 'activation_invitation_resent' : 'activation_invitation_initiated', auditTarget: `invitation:${inserted.insertedId}`, auditDetails: { accountId: accountIdText, deliveryStatus, previousInvitationRevoked: Boolean(current) } };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) throw new HttpError(409, 'DUPLICATE', 'An invitation was just created for this account. Refresh before trying again.');
     throw new HttpError(503, 'STORAGE_ERROR', 'Invitation could not be recorded.');

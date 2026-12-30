@@ -1,22 +1,10 @@
 import type { Db } from 'mongodb';
+import { ObjectId } from 'mongodb';
 
 export const INVITATION_TTL_MS = 72 * 60 * 60 * 1000;
 export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 
-export async function createActivationToken(db: Db, accountId: string, adminId: string): Promise<{ raw: string; invitationId: string; expiresAt: Date }> {
-  const { randomToken, hashToken } = await import('../utils/tokens.js');
-  const now = new Date();
-  const invitations = db.collection('activation_invitations');
-  await invitations.updateMany({ accountId, status: 'pending', expiresAt: { $lte: now } }, { $set: { status: 'expired', expiredAt: now, updatedAt: now } });
-  await invitations.updateMany({ accountId, status: 'pending', expiresAt: { $gt: now } }, { $set: { status: 'revoked', revokedAt: now, updatedAt: now } });
-  const raw = randomToken();
-  const expiresAt = new Date(now.getTime() + INVITATION_TTL_MS);
-  const doc = { accountId, tokenHash: hashToken(raw), status: 'pending', deliveryStatus: 'not_sent_development_transport', createdAt: now, expiresAt, createdBy: adminId, updatedAt: now, demoRecord: false };
-  const inserted = await invitations.insertOne(doc);
-  return { raw, invitationId: inserted.insertedId.toString(), expiresAt };
-}
-
-export async function consumeActivationToken(db: Db, rawToken: string): Promise<{ accountId: string } | null> {
+export async function consumeActivationToken(db: Db, rawToken: string): Promise<{ accountId: ObjectId; rollbackTokenClaim: () => Promise<void> } | null> {
   const { hashToken } = await import('../utils/tokens.js');
   const now = new Date();
   const invitations = db.collection('activation_invitations');
@@ -28,9 +16,13 @@ export async function consumeActivationToken(db: Db, rawToken: string): Promise<
     return null;
   }
   // Single-use: atomically claim the token so replay is impossible.
+  // This marks the invitation used but can be rolled back if account activation fails.
   const claimed = await invitations.updateOne({ _id: invitation._id, status: 'pending' }, { $set: { status: 'used', usedAt: now, updatedAt: now } });
   if (!claimed.modifiedCount) return null;
-  return { accountId: invitation.accountId.toString() };
+  const accountId = invitation.accountId instanceof ObjectId ? invitation.accountId : new ObjectId(String(invitation.accountId));
+  return { accountId, rollbackTokenClaim: async () => {
+    await invitations.updateOne({ _id: invitation._id, status: 'used' }, { $set: { status: 'pending', usedAt: undefined, updatedAt: now } } as never);
+  } };
 }
 
 export async function createPasswordResetToken(db: Db, collection: string, subjectId: string, email: string): Promise<{ raw: string; expiresAt: Date } | null> {

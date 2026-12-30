@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { scrypt } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -9,6 +9,12 @@ import './setup.js';
 import { resetAuthRateLimit } from '../src/middlewares/rate-limit.js';
 import { resetInvitationRateLimits } from '../src/services/invitation-service.js';
 import { clearMockOutbox, peekMockOutbox } from '../src/services/mail-service.js';
+
+const sendActivationEmailMock = vi.fn(async () => 'failed' as const);
+vi.mock('../src/services/mail-service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/mail-service.js')>();
+  return { ...actual, sendActivationEmail: (...args: Parameters<typeof actual.sendActivationEmail>) => sendActivationEmailMock(...args) };
+});
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: string, keylen: number, options: Record<string, number>) => Promise<Buffer>;
 
@@ -95,13 +101,13 @@ describe('Partner workspaces (mock DB)', () => {
     expect(peekMockOutbox()).toHaveLength(0);
   });
 
-  it('agent manually initiates a separate sub-agent invitation without sending email', async () => {
+  it('agent manually initiates a separate sub-agent invitation with SMTP failure persisted', async () => {
     const cookie = await agentCookie();
     const created = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Invite Sub', email: 'invite.sub@example.com', applicantType: 'individual', partnershipCategory: 'agency-referral' });
     const invite = await request(app).post('/api/partner/invitations').set('Cookie', cookie).send({ accountId: created.body.data.item.id });
     expect(invite.status).toBe(201);
     expect(invite.body.data.item.status).toBe('pending');
-    expect(invite.body.data.item.deliveryStatus).toBe('not_sent_development_transport');
+    expect(invite.body.data.item.deliveryStatus).toBe('failed');
     expect(peekMockOutbox()).toHaveLength(0);
   });
 
