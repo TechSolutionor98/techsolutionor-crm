@@ -4,10 +4,9 @@ Standalone Partnership CRM foundation for Tech Solutionor. This application is i
 
 ## Local setup
 
-1. Copy `.env.example` to `.env.local`.
-2. Set a dedicated development MongoDB database name. Do not point this project at production for write testing.
-3. Install dependencies with `npm install`.
-4. Provision the first administrator through the protected local command:
+1. Copy `.env.example` to `.env.local`. The frontend runtime needs only `CRM_EXPRESS_URL`; database credentials stay in `backend/.env` and are never exposed to the frontend.
+2. Install dependencies with `npm install`.
+3. Provision the first administrator through the protected local command. This one-off CLI is the only frontend script that talks to MongoDB directly, so run it with the backend database settings (`MONGODB_URI`, `PARTNERSHIP_DB_NAME`, `PARTNERSHIP_ADMIN_SESSION_SECRET`, `PARTNERSHIP_CSRF_SECRET`) present in your shell only — do not put them in the frontend `.env.local`. Use a dedicated development database; do not point it at production for write testing:
 
 ```bash
 npm run provision:admin -- --email admin@example.test --name "Local Admin"
@@ -15,7 +14,7 @@ npm run provision:admin -- --email admin@example.test --name "Local Admin"
 
 The command requires `PARTNERSHIP_ADMIN_INITIAL_PASSWORD` to be set in the shell for local development. It never uses a default password.
 
-5. Run `npm run dev` and open `http://localhost:3010/login`.
+4. Run `npm run dev` and open `http://localhost:3010/login`.
 
 The CRM does not trust the existing website `jwt` cookie. Partnership administrator sessions use the host-only `partnership_admin_session` cookie.
 

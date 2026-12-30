@@ -1,5 +1,7 @@
 ﻿import { MongoClient, type Db } from 'mongodb';
 import { loadEnv } from './env.js';
+import { ensureIndexes } from './indexes.js';
+import { createLogger } from './logger.js';
 
 let client: MongoClient | null = null;
 let db: Db | null = null;
@@ -25,6 +27,16 @@ export async function connectDatabase(): Promise<Db> {
     await nextClient.connect();
     const nextDb = nextClient.db(env.PARTNERSHIP_DB_NAME);
     await nextDb.command({ ping: 1 });
+    // Create indexes at startup. Per-index failures (e.g. existing
+    // duplicate emails blocking a unique index) log a warning and never
+    // block the connection or crash startup; see config/indexes.ts.
+    const logger = createLogger();
+    try {
+      const summary = await ensureIndexes(nextDb, (message) => logger.warn(message));
+      logger.info({ indexesCreated: summary.created.length, indexesFailed: summary.failed }, 'Database indexes ensured');
+    } catch (error) {
+      logger.warn({ reason: error instanceof Error ? error.message : 'unknown' }, 'Database index creation failed; continuing without it');
+    }
     client = nextClient;
     db = nextDb;
     return nextDb;

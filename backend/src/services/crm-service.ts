@@ -215,21 +215,73 @@ function mapProposal(doc: Doc): Proposal {
   };
 }
 
-function assertVisible(assignedAgentId: unknown, assignedSubAgentId: unknown, actor: ActorInput) {
+// Visibility must match scopeFilter (list queries): a record listable via
+// ownerId must also be gettable by id, and vice versa.
+function assertVisible(doc: Doc, actor: ActorInput) {
   if (!actor.dataScope) return;
-  const ids = [assignedAgentId, assignedSubAgentId].filter(Boolean).map(String);
+  const ids = [doc.assignedAgentId, doc.assignedSubAgentId, doc.ownerId].filter(Boolean).map(String);
   if (!ids.some((id) => actor.dataScope!.agentIds.includes(id))) {
     throw error(404, 'NOT_FOUND', 'Record not found.');
   }
 }
 
+function isVisible(doc: Doc, actor: ActorInput): boolean {
+  if (!actor.dataScope) return true;
+  return [doc.assignedAgentId, doc.assignedSubAgentId, doc.ownerId]
+    .some((value) => actor.dataScope!.agentIds.includes(String(value || '')));
+}
+
+const NOT_DELETED: Doc = { deletedAt: { $exists: false } };
+
+// Assignment guard for create/reassign. Super Admin (no dataScope) is unrestricted.
+// Agent: only self as Agent, only own network (self + own Sub-Agents) as Sub-Agent.
+// Sub-Agent: only self as Sub-Agent; an Agent id is accepted only inside its scope
+// (same rule createLead already enforced). On update, keeping the existing
+// assignment unchanged is always allowed (e.g. a Sub-Agent editing a record whose
+// assigned Agent is its parent) — only *changing* it to another network is blocked.
+function assertAssignmentInScope(
+  actor: ActorInput,
+  agentId: string | null,
+  subAgentId: string | null,
+  noun: string,
+  existing?: { assignedAgentId: string | null; assignedSubAgentId: string | null },
+) {
+  if (!actor.dataScope) return;
+  const scope = actor.dataScope.agentIds;
+  const agentUnchanged = !!existing && agentId === existing.assignedAgentId;
+  const subUnchanged = !!existing && subAgentId === existing.assignedSubAgentId;
+  if (actor.role === 'agent') {
+    if (agentId && agentId !== actor.id && !agentUnchanged) {
+      throw error(403, 'PERMISSION_DENIED', `Agents can assign ${noun} only to themselves or their Sub-Agents.`);
+    }
+    if (subAgentId && !scope.includes(subAgentId) && !subUnchanged) {
+      throw error(403, 'PERMISSION_DENIED', `Agents can assign ${noun} only to themselves or their Sub-Agents.`);
+    }
+  } else if (actor.role === 'sub_agent') {
+    if (subAgentId && subAgentId !== actor.id && !subUnchanged) {
+      throw error(403, 'PERMISSION_DENIED', `Sub-Agents can assign ${noun} only to themselves.`);
+    }
+    if (agentId && !scope.includes(agentId) && !agentUnchanged) {
+      throw error(403, 'PERMISSION_DENIED', `Sub-Agents can only assign ${noun} within their own Agent network.`);
+    }
+  }
+  // A partner must not unassign a record out of its own network (orphaning it);
+  // only Super Admin can fully unassign. Keeping the pair unchanged is allowed.
+  if (existing && !(agentUnchanged && subUnchanged)) {
+    const inScope = [agentId, subAgentId].some((id) => !!id && scope.includes(id));
+    if (!inScope) {
+      throw error(403, 'PERMISSION_DENIED', `You can assign ${noun} only within your own network.`);
+    }
+  }
+}
+
 async function assertAssignedPartner(db: Db, agentId?: string | null, subAgentId?: string | null) {
   if (agentId) {
-    const agent = await db.collection('partner_accounts').findOne({ _id: agentId, role: 'agent' } as never);
+    const agent = await db.collection('partner_accounts').findOne({ _id: objectId(agentId), role: 'agent' } as never);
     if (!agent) throw error(400, 'VALIDATION_ERROR', 'Assigned Agent does not exist.');
   }
   if (subAgentId) {
-    const sub = await db.collection('partner_accounts').findOne({ _id: subAgentId, role: 'sub_agent' } as never);
+    const sub = await db.collection('partner_accounts').findOne({ _id: objectId(subAgentId), role: 'sub_agent' } as never) as Doc | null;
     if (!sub) throw error(400, 'VALIDATION_ERROR', 'Assigned Sub-Agent does not exist.');
     if (agentId && String(sub.parentAgentId || '') !== String(agentId)) {
       throw error(400, 'VALIDATION_ERROR', 'Sub-Agent does not belong to the assigned Agent.');
@@ -263,7 +315,7 @@ async function recordProjectActivity(db: Db, projectId: string, type: string, me
 }
 
 function makeFilter(query: CrmListQuery, scope: Scope, fields: string[], extra?: (filters: Doc[]) => void) {
-  const filters: Doc[] = [];
+  const filters: Doc[] = [{ ...NOT_DELETED }];
   if (scope) filters.push(scopeFilter(scope));
   if (extra) extra(filters);
   if (query.agentId) filters.push({ $or: [{ assignedAgentId: query.agentId }, { assignedSubAgentId: query.agentId }] });
@@ -322,24 +374,16 @@ export async function getLead(db: Db, id: string, actor: ActorInput): Promise<Le
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Lead not found.');
   const doc = await db.collection('crm_leads').findOne({ _id: oid } as never) as Doc | null;
-  if (!doc) throw error(404, 'NOT_FOUND', 'Lead not found.');
-  assertVisible(doc.assignedAgentId, doc.assignedSubAgentId, actor);
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Lead not found.');
+  assertVisible(doc, actor);
   const activities = await db.collection('crm_lead_activity').find({ leadId: id } as never).sort({ createdAt: -1 }).toArray();
   return mapLead(doc, activities as Doc[]);
 }
 
 export async function createLead(db: Db, input: Doc, actor: ActorInput) {
   const { agentId, subAgentId } = resolveAssignees(input, actor);
-  if (actor.dataScope && actor.role === 'sub_agent' && subAgentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can create leads only for themselves.');
-  }
-  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create leads within their own Agent network.');
-  }
+  assertAssignmentInScope(actor, agentId, subAgentId, 'leads');
   await assertAssignedPartner(db, agentId, subAgentId);
-  if (actor.dataScope && actor.role === 'agent' && agentId && agentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Agents can assign leads only to themselves or their Sub-Agents.');
-  }
   const now = new Date();
   const status = PIPELINE_STAGES.includes(input.status) ? input.status : 'new';
   const doc = {
@@ -386,10 +430,8 @@ export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInp
     const subAgentId = input.assignedSubAgentId !== undefined
       ? (input.assignedSubAgentId ? String(input.assignedSubAgentId) : null)
       : existing.assignedSubAgentId;
+    assertAssignmentInScope(actor, agentId, subAgentId, 'leads', existing);
     await assertAssignedPartner(db, agentId, subAgentId);
-    if (actor.dataScope && actor.role === 'agent' && agentId && agentId !== actor.id) {
-      throw error(403, 'PERMISSION_DENIED', 'Agents can assign leads only within their authorized network.');
-    }
     allowed.assignedAgentId = agentId;
     allowed.assignedSubAgentId = subAgentId;
     allowed.ownerId = subAgentId || agentId;
@@ -408,11 +450,9 @@ export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInp
 }
 
 export async function assignLead(db: Db, id: string, input: { assignedAgentId: string | null; assignedSubAgentId?: string | null }, actor: ActorInput) {
-  await getLead(db, id, actor);
+  const existing = await getLead(db, id, actor);
+  assertAssignmentInScope(actor, input.assignedAgentId, input.assignedSubAgentId || null, 'leads', existing);
   await assertAssignedPartner(db, input.assignedAgentId, input.assignedSubAgentId || null);
-  if (actor.dataScope && actor.role === 'agent' && input.assignedAgentId && input.assignedAgentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Agents can assign leads only within their authorized network.');
-  }
   await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, {
     $set: {
       assignedAgentId: input.assignedAgentId,
@@ -445,6 +485,13 @@ export async function scheduleFollowUp(db: Db, id: string, dueAt: Date, note: st
 
 export async function convertLeadToClient(db: Db, id: string, actor: ActorInput) {
   const lead = await getLead(db, id, actor);
+  const rawLead = await db.collection('crm_leads').findOne({ _id: objectId(id) } as never) as Doc | null;
+  const alreadyConverted = lead.status === 'won'
+    || !!rawLead?.convertedClientId
+    || !!(await db.collection('crm_clients').findOne({ convertedFromLeadId: id } as never));
+  if (alreadyConverted) {
+    throw error(409, 'ALREADY_CONVERTED', 'This lead has already been converted to a client.');
+  }
   const now = new Date();
   const clientDoc = {
     reference: reference('CL'),
@@ -465,7 +512,7 @@ export async function convertLeadToClient(db: Db, id: string, actor: ActorInput)
     convertedFromLeadId: id,
   };
   const result = await db.collection('crm_clients').insertOne(clientDoc as never);
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { status: 'won', updatedAt: now } } as never);
+  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { status: 'won', convertedClientId: String(result.insertedId), updatedAt: now } } as never);
   await recordLeadActivity(db, id, 'converted', `Lead converted to client ${clientDoc.reference}.`, actor);
   await recordAudit(db, actor, 'lead_converted_to_client', `lead:${id}`, { clientId: String(result.insertedId) });
   const client = await db.collection('crm_clients').findOne({ _id: result.insertedId } as never) as Doc;
@@ -493,38 +540,30 @@ export async function getClient(db: Db, id: string, actor: ActorInput): Promise<
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Client not found.');
   const doc = await db.collection('crm_clients').findOne({ _id: oid } as never) as Doc | null;
-  if (!doc) throw error(404, 'NOT_FOUND', 'Client not found.');
-  assertVisible(doc.assignedAgentId, doc.assignedSubAgentId, actor);
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Client not found.');
+  assertVisible(doc, actor);
   return mapClient(doc);
 }
 
 export async function getClientDetail(db: Db, id: string, actor: ActorInput) {
   const client = await getClient(db, id, actor);
   const projects = await db.collection('crm_projects').find({ clientId: id } as never).sort({ updatedAt: -1 }).toArray();
-  const scopedProjects = actor.dataScope
-    ? projects.filter((p: Doc) => [p.assignedAgentId, p.assignedSubAgentId].some((value) => actor.dataScope!.agentIds.includes(String(value || ''))))
-    : projects;
+  const scopedProjects = (projects as Doc[]).filter((p) => !p.deletedAt && isVisible(p, actor));
   const proposals = await db.collection('crm_proposals').find({ clientId: id } as never).sort({ updatedAt: -1 }).toArray();
-  const scopedProposals = actor.dataScope
-    ? proposals.filter((p: Doc) => [p.assignedAgentId, p.assignedSubAgentId].some((value) => actor.dataScope!.agentIds.includes(String(value || ''))))
-    : proposals;
+  const scopedProposals = (proposals as Doc[]).filter((p) => !p.deletedAt && isVisible(p, actor));
   const leads = await db.collection('crm_leads').find({ email: client.email } as never).sort({ updatedAt: -1 }).toArray();
+  const scopedLeads = (leads as Doc[]).filter((l) => !l.deletedAt && isVisible(l, actor));
   return {
     client,
     projects: scopedProjects.map((p: Doc) => mapProject(p as Doc)),
     proposals: scopedProposals.map(mapProposal),
-    leads: leads.map((l: Doc) => mapLead(l as Doc)),
+    leads: scopedLeads.map((l: Doc) => mapLead(l as Doc)),
   };
 }
 
 export async function createClient(db: Db, input: Doc, actor: ActorInput) {
   const { agentId, subAgentId } = resolveAssignees(input, actor);
-  if (actor.dataScope && actor.role === 'sub_agent' && subAgentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can create clients only for themselves.');
-  }
-  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create clients within their own Agent network.');
-  }
+  assertAssignmentInScope(actor, agentId, subAgentId, 'clients');
   await assertAssignedPartner(db, agentId, subAgentId);
   const now = new Date();
   const doc = {
@@ -565,16 +604,11 @@ export async function updateClient(db: Db, id: string, input: Doc, actor: ActorI
     const subAgentId = input.assignedSubAgentId !== undefined
       ? (input.assignedSubAgentId ? String(input.assignedSubAgentId) : null)
       : existing.assignedSubAgentId;
+    assertAssignmentInScope(actor, agentId, subAgentId, 'clients', existing);
     await assertAssignedPartner(db, agentId, subAgentId);
     allowed.assignedAgentId = agentId;
     allowed.assignedSubAgentId = subAgentId;
     allowed.ownerId = subAgentId || agentId;
-  }
-  if (actor.dataScope && actor.role === 'sub_agent') {
-    const ownerId = allowed.ownerId || existing.ownerId;
-    if (ownerId && !actor.dataScope.agentIds.includes(String(ownerId))) {
-      throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only update clients within their own Agent network.');
-    }
   }
   await db.collection('crm_clients').updateOne({ _id: objectId(id) } as never, { $set: { ...allowed, updatedAt: new Date() } } as never);
   await recordAudit(db, actor, 'client_updated', `client:${id}`, {});
@@ -605,7 +639,7 @@ const PROPOSAL_STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
 
 export async function listServices(db: Db, query: CrmListQuery) {
   const { page, limit, skip } = pagination(query);
-  const filters: Doc[] = [];
+  const filters: Doc[] = [{ ...NOT_DELETED }];
   if (query.status === 'active' || query.status === 'inactive') filters.push({ status: query.status });
   const q = text(query.q);
   if (q) {
@@ -623,7 +657,7 @@ export async function getService(db: Db, id: string): Promise<ServiceCatalogItem
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Service not found.');
   const doc = await db.collection('crm_services').findOne({ _id: oid } as never) as Doc | null;
-  if (!doc) throw error(404, 'NOT_FOUND', 'Service not found.');
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Service not found.');
   return mapService(doc);
 }
 
@@ -674,12 +708,13 @@ function projectFilter(query: CrmListQuery, scope: Scope) {
 }
 
 async function projectWithDetails(db: Db, doc: Doc): Promise<Project> {
-  const tasks = await db.collection('crm_tasks').find({ projectId: String(doc._id) } as never).sort({ createdAt: 1 }).toArray();
+  const tasks = (await db.collection('crm_tasks').find({ projectId: String(doc._id) } as never).sort({ createdAt: 1 }).toArray() as Doc[])
+    .filter((task) => !task.deletedAt);
   let clientName = text(doc.clientName);
   const clientOid = objectId(doc.clientId);
   if (clientOid && !clientName) {
     const client = await db.collection('crm_clients').findOne({ _id: clientOid } as never) as Doc | null;
-    clientName = client ? text(client.name) : '';
+    clientName = client && !client.deletedAt ? text(client.name) : '';
   }
   return mapProject(doc, tasks as Doc[], clientName);
 }
@@ -699,8 +734,8 @@ export async function getProject(db: Db, id: string, actor: ActorInput): Promise
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Project not found.');
   const doc = await db.collection('crm_projects').findOne({ _id: oid } as never) as Doc | null;
-  if (!doc) throw error(404, 'NOT_FOUND', 'Project not found.');
-  assertVisible(doc.assignedAgentId, doc.assignedSubAgentId, actor);
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Project not found.');
+  assertVisible(doc, actor);
   return projectWithDetails(db, doc);
 }
 
@@ -708,14 +743,10 @@ export async function createProject(db: Db, input: Doc, actor: ActorInput) {
   const clientOid = objectId(input.clientId);
   if (!clientOid) throw error(400, 'VALIDATION_ERROR', 'Choose a valid client.');
   const client = await db.collection('crm_clients').findOne({ _id: clientOid } as never) as Doc | null;
-  if (!client) throw error(404, 'NOT_FOUND', 'Client not found.');
+  if (!client || client.deletedAt) throw error(404, 'NOT_FOUND', 'Client not found.');
+  assertVisible(client, actor);
   const { agentId, subAgentId } = resolveAssignees(input, actor);
-  if (actor.dataScope && actor.role === 'sub_agent' && subAgentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can create projects only for themselves.');
-  }
-  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create projects within their own Agent network.');
-  }
+  assertAssignmentInScope(actor, agentId, subAgentId, 'projects');
   await assertAssignedPartner(db, agentId, subAgentId);
   const milestones = (Array.isArray(input.milestones) ? input.milestones : []).map((item: Doc) => ({
     id: item.id ? String(item.id) : reference('MS'),
@@ -776,10 +807,8 @@ export async function updateProject(db: Db, id: string, input: Doc, actor: Actor
     const subAgentId = input.assignedSubAgentId !== undefined
       ? (input.assignedSubAgentId ? String(input.assignedSubAgentId) : existing.assignedSubAgentId)
       : existing.assignedSubAgentId;
+    assertAssignmentInScope(actor, agentId, subAgentId, 'projects', existing);
     await assertAssignedPartner(db, agentId, subAgentId);
-    if (actor.dataScope && actor.role === 'agent' && agentId && agentId !== actor.id) {
-      throw error(403, 'PERMISSION_DENIED', 'Agents can assign projects only within their authorized network.');
-    }
     allowed.assignedAgentId = agentId;
     allowed.assignedSubAgentId = subAgentId;
     allowed.ownerId = subAgentId || agentId;
@@ -796,6 +825,9 @@ export async function createTask(db: Db, input: Doc, actor: ActorInput) {
   if (assigneeId) {
     const account = await db.collection('partner_accounts').findOne({ _id: objectId(assigneeId) } as never) as Doc | null;
     if (!account) throw error(400, 'VALIDATION_ERROR', 'Task assignee does not exist.');
+    if (actor.dataScope && !actor.dataScope.agentIds.includes(assigneeId)) {
+      throw error(403, 'PERMISSION_DENIED', 'Tasks can be assigned only within your own network.');
+    }
   }
   const now = new Date();
   const doc = {
@@ -820,7 +852,7 @@ export async function updateTask(db: Db, id: string, input: Doc, actor: ActorInp
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Task not found.');
   const existing = await db.collection('crm_tasks').findOne({ _id: oid } as never) as Doc | null;
-  if (!existing) throw error(404, 'NOT_FOUND', 'Task not found.');
+  if (!existing || existing.deletedAt) throw error(404, 'NOT_FOUND', 'Task not found.');
   await getProject(db, String(existing.projectId), actor);
   const allowed: Doc = {};
   for (const field of ['title', 'description']) {
@@ -833,6 +865,10 @@ export async function updateTask(db: Db, id: string, input: Doc, actor: ActorInp
   if (allowed.assigneeId) {
     const account = await db.collection('partner_accounts').findOne({ _id: objectId(allowed.assigneeId) } as never) as Doc | null;
     if (!account) throw error(400, 'VALIDATION_ERROR', 'Task assignee does not exist.');
+    if (actor.dataScope && !actor.dataScope.agentIds.includes(String(allowed.assigneeId))
+      && String(allowed.assigneeId) !== String(existing.assigneeId || '')) {
+      throw error(403, 'PERMISSION_DENIED', 'Tasks can be assigned only within your own network.');
+    }
   }
   await db.collection('crm_tasks').updateOne({ _id: oid } as never, { $set: { ...allowed, updatedAt: new Date() } } as never);
   await recordProjectActivity(db, String(existing.projectId), 'task', `Task updated: ${allowed.title || existing.title}.`, actor);
@@ -888,25 +924,24 @@ export async function getProposal(db: Db, id: string, actor: ActorInput): Promis
   const oid = objectId(id);
   if (!oid) throw error(404, 'NOT_FOUND', 'Proposal not found.');
   const doc = await db.collection('crm_proposals').findOne({ _id: oid } as never) as Doc | null;
-  if (!doc) throw error(404, 'NOT_FOUND', 'Proposal not found.');
-  assertVisible(doc.assignedAgentId, doc.assignedSubAgentId, actor);
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Proposal not found.');
+  assertVisible(doc, actor);
   return mapProposal(doc);
 }
 
 export async function createProposal(db: Db, input: Doc, actor: ActorInput) {
   const { agentId, subAgentId } = resolveAssignees(input, actor);
-  if (actor.dataScope && actor.role === 'sub_agent' && subAgentId !== actor.id) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can create proposals only for themselves.');
-  }
-  if (actor.dataScope && actor.role === 'sub_agent' && agentId && !actor.dataScope.agentIds.includes(agentId)) {
-    throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only create proposals within their own Agent network.');
-  }
+  assertAssignmentInScope(actor, agentId, subAgentId, 'proposals');
   await assertAssignedPartner(db, agentId, subAgentId);
-  if (input.leadId && !await db.collection('crm_leads').findOne({ _id: objectId(input.leadId) } as never)) {
-    throw error(404, 'NOT_FOUND', 'Linked lead not found.');
+  if (input.leadId) {
+    const linkedLead = await db.collection('crm_leads').findOne({ _id: objectId(input.leadId) } as never) as Doc | null;
+    if (!linkedLead || linkedLead.deletedAt) throw error(404, 'NOT_FOUND', 'Linked lead not found.');
+    assertVisible(linkedLead, actor);
   }
-  if (input.clientId && !await db.collection('crm_clients').findOne({ _id: objectId(input.clientId) } as never)) {
-    throw error(404, 'NOT_FOUND', 'Linked client not found.');
+  if (input.clientId) {
+    const linkedClient = await db.collection('crm_clients').findOne({ _id: objectId(input.clientId) } as never) as Doc | null;
+    if (!linkedClient || linkedClient.deletedAt) throw error(404, 'NOT_FOUND', 'Linked client not found.');
+    assertVisible(linkedClient, actor);
   }
   const now = new Date();
   const doc = {
@@ -948,19 +983,11 @@ export async function updateProposal(db: Db, id: string, input: Doc, actor: Acto
     const subAgentId = input.assignedSubAgentId !== undefined
       ? (input.assignedSubAgentId ? String(input.assignedSubAgentId) : existing.assignedSubAgentId)
       : existing.assignedSubAgentId;
+    assertAssignmentInScope(actor, agentId, subAgentId, 'proposals', existing);
     await assertAssignedPartner(db, agentId, subAgentId);
-    if (actor.dataScope && actor.role === 'agent' && agentId && agentId !== actor.id) {
-      throw error(403, 'PERMISSION_DENIED', 'Agents can assign proposals only within their authorized network.');
-    }
     allowed.assignedAgentId = agentId;
     allowed.assignedSubAgentId = subAgentId;
     allowed.ownerId = subAgentId || agentId;
-  }
-  if (actor.dataScope && actor.role === 'sub_agent') {
-    const ownerId = allowed.ownerId || existing.ownerId;
-    if (ownerId && !actor.dataScope.agentIds.includes(String(ownerId))) {
-      throw error(403, 'PERMISSION_DENIED', 'Sub-Agents can only update proposals within their own Agent network.');
-    }
   }
   await db.collection('crm_proposals').updateOne({ _id: objectId(id) } as never, { $set: { ...allowed, updatedAt: new Date() } } as never);
   await recordAudit(db, actor, 'proposal_updated', `proposal:${id}`, {});
@@ -989,26 +1016,27 @@ export async function getCrmOverview(db: Db, actor: ActorInput): Promise<CrmOver
     pipelineDocs, followUpDocs,
   ] = await Promise.all([
     leads.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), createdAt: { $gte: monthStart } } as never),
+    leads.countDocuments({ ...scopeFilter(scope), createdAt: { $gte: monthStart }, deletedAt: { $exists: false } } as never),
     leads.countDocuments({ ...scopeFilter(scope), status: { $in: ['new', 'contacted', 'qualified', 'proposal'] }, deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), status: 'won' } as never),
-    leads.countDocuments({ ...scopeFilter(scope), status: 'lost' } as never),
-    leads.countDocuments({ ...scopeFilter(scope), nextFollowUpAt: { $lte: soon }, status: { $in: ['new', 'contacted', 'qualified', 'proposal'] } } as never),
+    leads.countDocuments({ ...scopeFilter(scope), status: 'won', deletedAt: { $exists: false } } as never),
+    leads.countDocuments({ ...scopeFilter(scope), status: 'lost', deletedAt: { $exists: false } } as never),
+    leads.countDocuments({ ...scopeFilter(scope), nextFollowUpAt: { $lte: soon }, status: { $in: ['new', 'contacted', 'qualified', 'proposal'] }, deletedAt: { $exists: false } } as never),
     clients.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
     clients.countDocuments({ ...scopeFilter(scope), status: 'active', deletedAt: { $exists: false } } as never),
     clients.countDocuments({ ...scopeFilter(scope), status: 'inactive', deletedAt: { $exists: false } } as never),
     projects.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: 'active' } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: 'completed' } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: { $in: ['planning', 'active', 'on_hold'] }, endDate: { $lte: new Date() } } as never),
+    projects.countDocuments({ ...scopeFilter(scope), status: 'active', deletedAt: { $exists: false } } as never),
+    projects.countDocuments({ ...scopeFilter(scope), status: 'completed', deletedAt: { $exists: false } } as never),
+    projects.countDocuments({ ...scopeFilter(scope), status: { $in: ['planning', 'active', 'on_hold'] }, endDate: { $lte: new Date() }, deletedAt: { $exists: false } } as never),
     leads.aggregate([
-      { $match: { ...(scope ? { $or: scopeFilter(scope).$or } : {}) } },
+      { $match: { ...(scope ? { $or: scopeFilter(scope).$or } : {}), deletedAt: { $exists: false } } },
       { $group: { _id: '$status', count: { $sum: 1 }, value: { $sum: { $ifNull: ['$estimatedValue', 0] } } } },
     ] as never[]).toArray(),
     leads.find({
       ...scopeFilter(scope),
       nextFollowUpAt: { $lte: soon },
       status: { $in: ['new', 'contacted', 'qualified', 'proposal'] },
+      deletedAt: { $exists: false },
     } as never).sort({ nextFollowUpAt: 1 }).limit(5).toArray(),
   ]);
   const byStage = new Map((pipelineDocs as Doc[]).map((item) => [String(item._id), item]));
@@ -1034,7 +1062,7 @@ export async function getCrmOverview(db: Db, actor: ActorInput): Promise<CrmOver
 
 export async function listAssignees(db: Db, actor: ActorInput) {
   const filter: Doc = actor.dataScope
-    ? { $or: [{ _id: { $in: actor.dataScope.agentIds.map((id) => objectId(id)).filter(Boolean) } }, { role: 'agent' }] }
+    ? { _id: { $in: actor.dataScope.agentIds.map((id) => objectId(id)).filter(Boolean) } }
     : { role: { $in: ['agent', 'sub_agent'] } };
   const docs = await db.collection('partner_accounts').find(filter as never, { projection: { name: 1, email: 1, role: 1, parentAgentId: 1, status: 1 } } as never).sort({ role: 1, name: 1 }).limit(500).toArray();
   return { items: (docs as Doc[]).map((doc) => ({

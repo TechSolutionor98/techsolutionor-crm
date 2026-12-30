@@ -1,4 +1,4 @@
-import type { Db } from 'mongodb'; import { ObjectId } from 'mongodb'; import { escapeRegex, mapApplication } from './application-mapping.js'; import { PARTNERSHIP_CATEGORIES } from './partnership-categories.js'; import { HttpError } from '../utils/http.js'; import { normalizeEmail } from '../utils/password.js';
+import type { Db } from 'mongodb'; import { ObjectId } from 'mongodb'; import { escapeRegex, mapApplication } from './application-mapping.js'; import { PARTNERSHIP_CATEGORIES } from './partnership-categories.js'; import { HttpError } from '../utils/http.js'; import { normalizeEmail } from '../utils/password.js'; import { assertEmailAvailable, stripSensitiveFields } from './account-management-service.js';
 export function getDashboardOverview(db: Db) {   const apps = db.collection('partner_applications');   const accounts = db.collection('partner_accounts');   return Promise.all([     apps.countDocuments({}),     apps.countDocuments({ $or: [{ status: { $exists: false } }, { status: null }, { status: { $in: ['pending_review', 'pending', 'Pending review', 'Pending Review', 'submitted'] } }] } as never),     apps.countDocuments({ status: { $in: ['approved', 'Approved', 'accepted'] } } as never),     apps.countDocuments({ status: { $in: ['rejected', 'Rejected', 'declined'] } } as never),     apps.countDocuments({ status: { $in: ['more_information', 'information_requested', 'needs_information'] } } as never),     accounts.countDocuments({ role: 'agent' } as never),     accounts.countDocuments({ role: 'sub_agent' } as never),     accounts.countDocuments({ status: 'active' } as never),     accounts.countDocuments({ status: 'pending_activation' } as never),     accounts.countDocuments({ status: 'suspended' } as never),     apps.find({}).sort({ createdAt: -1 }).limit(6).toArray(),     db.collection('partnership_audit_events').find({}).sort({ createdAt: -1 }).limit(6).toArray(),     apps.aggregate([{ $group: { _id: { $ifNull: ['$partnershipCategory', { $ifNull: ['$partnershipType', '$category'] }] }, count: { $sum: 1 } } }]).toArray(),     apps.aggregate([{ $match: { createdAt: { $gte: new Date(Date.now() - 180 * 24 * 60 * 60 * 1000) } } }, { $group: { _id: { $dateToString: { format: '%Y-%m', date: '$createdAt' } }, count: { $sum: 1 } } }, { $sort: { _id: 1 } }]).toArray(),
 ]).then(([totalApplications, pendingApplications, approvedApplications, rejectedApplications, moreInformation, agents, subAgents, activeAccounts, pendingActivations, suspendedAccounts, rawRecent, recentActivity, categoryCounts, monthlyCounts]) => {
     const byCategory = new Map(categoryCounts.map((item) => [String(item._id), Number(item.count)]));
@@ -65,9 +65,9 @@ export async function getAdminSettings(db: Db, adminId: string, currentSessionId
     db.collection('partnership_admin_sessions').find({ adminUserId: adminId, expiresAt: { $gt: new Date() }, revokedAt: { $exists: false } } as never, { projection: { createdAt: 1, lastUsedAt: 1, expiresAt: 1, userAgent: 1 } } as never).sort({ lastUsedAt: -1 }).limit(20).toArray(),
   ]);
   return {
-    profile,
+    profile: profile ? stripSensitiveFields(profile) : profile,
     sessions: sessions.map((session) => ({ id: session._id.toString(), current: session._id.toString() === currentSessionId, createdAt: session.createdAt, lastUsedAt: session.lastUsedAt || session.createdAt, expiresAt: session.expiresAt, device: session.userAgent || 'Unknown browser' })),
-    configuration: { database: process.env.PARTNERSHIP_DB_NAME || 'techsolutionor_partnership_dev', invitationMode: 'Development recording only — no email is sent', rolePermissions: 'Static Super Admin access; dynamic permissions are deferred to Phase 05.' },
+    configuration: { database: process.env.PARTNERSHIP_DB_NAME || 'techsolutionor_partnership_dev', invitationMode: 'Development recording only â€” no email is sent', rolePermissions: 'Static Super Admin access; dynamic permissions are deferred to Phase 05.' },
   };
 }
 
@@ -78,10 +78,21 @@ export async function updateAdminProfile(db: Db, admin: { id: string; name: stri
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'VALIDATION_ERROR', 'Enter a valid administrator email.');
   const adminId = /^[a-f\d]{24}$/i.test(admin.id) ? new ObjectId(admin.id) : null;
   if (!adminId) throw new HttpError(404, 'NOT_FOUND', 'Administrator profile is unavailable.');
+  const current = await db.collection('partnership_admin_users').findOne({ _id: adminId, status: 'active' } as never, { projection: { name: 1, email: 1, normalizedEmail: 1 } } as never);
+  if (!current) throw new HttpError(404, 'NOT_FOUND', 'Administrator profile is unavailable.');
+  const emailChanged = email !== (current.normalizedEmail || normalizeEmail(String(current.email || '')));
+  // Cross-collection duplicate check: the new email must not belong to a
+  // partner account or another administrator.
+  if (emailChanged) await assertEmailAvailable(db, email, { adminUserId: admin.id });
   try {
     const result = await db.collection('partnership_admin_users').updateOne({ _id: adminId, status: 'active' } as never, { $set: { name, email, normalizedEmail: email, updatedAt: new Date() } } as never);
     if (!result.matchedCount) throw new HttpError(404, 'NOT_FOUND', 'Administrator profile is unavailable.');
-    return { profile: { id: admin.id, name, email, role: admin.role }, auditAction: 'admin_profile_updated', auditTarget: `admin:${admin.id}`, auditDetails: { nameChanged: name !== admin.name, emailChanged: email !== admin.email } };
+    if (emailChanged) {
+      // Email is the login identity: revoke every admin session (including
+      // the current one) so the administrator signs in again with the new email.
+      await db.collection('partnership_admin_sessions').updateMany({ adminUserId: admin.id, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason: 'email_changed' } } as never);
+    }
+    return { profile: { id: admin.id, name, email, role: admin.role }, auditAction: 'admin_profile_updated', auditTarget: `admin:${admin.id}`, auditDetails: { nameChanged: name !== current.name, emailChanged } };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     if (error && typeof error === 'object' && 'code' in error && error.code === 11000) throw new HttpError(409, 'DUPLICATE', 'That administrator email is already in use.');

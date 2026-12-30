@@ -80,13 +80,13 @@ async function scopedApplicationIds(db: Db, actor: AuthUser): Promise<string[]> 
   const ids = await scopedAccountIds(db, actor);
   if (!ids.length) return [];
   const accounts = await db.collection('partner_accounts').find({ _id: { $in: ids.map((id) => toObjectId(id)) } } as never, { projection: { applicationId: 1 } } as never).toArray() as unknown as Doc[];
-  return [...new Set(accounts.map((a) => String(a.applicationId)).filter((v) => v && v !== 'undefined'))];
+  return [...new Set(accounts.map((a) => String(a.applicationId)).filter((v) => /^[a-f\d]{24}$/i.test(v)))];
 }
 export async function listPartnerApplications(db: Db, actor: AuthUser, params: Record<string, string>): Promise<PartnerApplicationList> {
   const { page, limit, skip } = pagination(params);
   const appIds = await scopedApplicationIds(db, actor);
   if (!appIds.length) return { items: [], page, limit, total: 0, pages: 1 };
-  const query: Record<string, unknown> = { _id: { $in: appIds } };
+  const query: Record<string, unknown> = { _id: { $in: appIds.map((id) => new ObjectId(id)) } };
   if (params.status) {
     if (params.status === 'pending_review') query.$or = [{ status: null }, { status: { $in: ['pending_review', 'pending', 'Pending review', 'Pending Review', 'submitted'] } }];
     else if (params.status === 'approved') query.status = { $in: ['approved', 'Approved', 'accepted'] };
@@ -109,7 +109,7 @@ export async function getPartnerOverview(db: Db, actor: AuthUser): Promise<Partn
   const appIds = await scopedApplicationIds(db, actor);
   const appsCol = db.collection('partner_applications');
   const applications = appIds.length
-    ? await appsCol.find({ _id: { $in: appIds } } as never).sort({ createdAt: -1 }).toArray() as unknown as Doc[]
+    ? await appsCol.find({ _id: { $in: appIds.map((id) => new ObjectId(id)) } } as never).sort({ createdAt: -1 }).toArray() as unknown as Doc[]
     : [];
   const pending = applications.filter((a) => normalizeApplicationStatus(a.status) === 'pending_review').length;
   const recentAudit = await db.collection('partnership_audit_events').find({ actorId: actor.id } as never).sort({ createdAt: -1 }).limit(10).toArray() as unknown as Doc[];

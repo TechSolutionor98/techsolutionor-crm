@@ -46,6 +46,7 @@ export function createApp() {
   app.use('/api/crm', crmRouter);
   app.use('/api', systemRouter);
 
+  // Swagger only when explicitly enabled AND not production (default off).
   if (env.SWAGGER_ENABLED === 'true' && env.NODE_ENV !== 'production') {
     const openApiDocument = buildOpenApiDocument(env);
     app.use('/api/docs', ...(swaggerUi.serve as unknown as express.RequestHandler[]), swaggerUi.setup(openApiDocument) as express.RequestHandler);

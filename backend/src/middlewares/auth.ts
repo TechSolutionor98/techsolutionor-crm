@@ -57,17 +57,23 @@ function failure(status: number, code: string, message: string) {
   throw new HttpError(status, code, message);
 }
 
-export async function loadAuthUser(req: Request): Promise<void> {
+export async function loadAuthUser(req: Request, prefer: 'super_admin' | 'partner' = 'super_admin'): Promise<void> {
   const db = await getDb();
   const adminRaw = readCookie(req, ADMIN_COOKIE);
   const partnerRaw = readCookie(req, PARTNER_COOKIE);
-  if (adminRaw) {
-    const user = await resolveSuperAdmin(db, adminRaw);
-    if (user) { req.user = user; req.authKind = 'super_admin'; return; }
-  }
-  if (partnerRaw) {
-    const user = await resolvePartner(db, partnerRaw);
-    if (user) { req.user = user; req.authKind = 'partner'; return; }
+  // A browser can hold both cookies (Super Admin tested first, then agent
+  // login in the same browser). Partner routes must resolve the partner
+  // session first, otherwise the stale admin cookie shadows it and every
+  // partner request fails with 403.
+  const order = prefer === 'partner'
+    ? [['partner', partnerRaw], ['super_admin', adminRaw]] as const
+    : [['super_admin', adminRaw], ['partner', partnerRaw]] as const;
+  for (const [kind, raw] of order) {
+    if (!raw) continue;
+    const user = kind === 'super_admin'
+      ? await resolveSuperAdmin(db, raw)
+      : await resolvePartner(db, raw);
+    if (user) { req.user = user; req.authKind = kind; return; }
   }
 }
 
@@ -91,7 +97,7 @@ export async function requireSuperAdmin(req: Request, _res: Response, next: Next
 export function requirePartnerRole(...roles: Array<'agent' | 'sub_agent'>) {
   return async (req: Request, _res: Response, next: NextFunction) => {
     try {
-      await loadAuthUser(req);
+      await loadAuthUser(req, 'partner');
       if (!req.user) return failure(401, 'UNAUTHENTICATED', 'Authentication required.');
       if (req.user.kind !== 'partner') return failure(403, 'FORBIDDEN', 'Partner access required.');
       if (!roles.includes(req.user.role)) return failure(403, 'FORBIDDEN', 'Insufficient partner role.');
@@ -100,6 +106,3 @@ export function requirePartnerRole(...roles: Array<'agent' | 'sub_agent'>) {
   };
 }
 
-export function requireCsrf(req: Request, _res: Response, next: NextFunction) {
-  next();
-}
