@@ -1,5 +1,4 @@
-﻿import { ObjectId } from 'mongodb';
-import { ObjectId } from 'mongodb';
+﻿import { ObjectId, type Db } from 'mongodb';
 import {
   hasPermission,
   PERMISSION_RESOURCES,
