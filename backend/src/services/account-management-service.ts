@@ -123,7 +123,10 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
     if (!source) throw new HttpError(404, 'NOT_FOUND', 'Application not found.');
     if (normalizeApplicationStatus(source.status) !== 'approved') throw new HttpError(409, 'INVALID_STATUS_TRANSITION', 'Only an approved application can be linked to a CRM account.');
     application = mapApplication(source as Record<string, unknown>);
-    if (application.email && normalizeEmail(application.email) !== email) throw new HttpError(409, 'VALIDATION_ERROR', 'Confirm the account email to match the approved application or review the change before continuing.');
+    if (!application.email || normalizeEmail(application.email) !== email) throw new HttpError(409, 'VALIDATION_ERROR', 'Account email must match the approved application.');
+    if (application.applicantName.trim().slice(0, 160) !== name || application.applicantType !== applicantType || application.category !== category) {
+      throw new HttpError(409, 'VALIDATION_ERROR', 'Account name, applicant type and partnership category must match the approved application.');
+    }
     if (await accounts.findOne({ applicationId } as never)) throw new HttpError(409, 'DUPLICATE', 'A CRM account has already been created for this application.');
   }
   await assertEmailAvailable(db, email);
