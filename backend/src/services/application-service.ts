@@ -1,6 +1,6 @@
 import { ObjectId, type Db } from 'mongodb';
 import { escapeRegex, mapApplication, normalizeApplicationStatus, type ApplicationStatus } from './application-mapping.js';
-import { APPLICANT_TYPES, PARTNERSHIP_CATEGORIES } from './partnership-categories.js';
+import { APPLICANT_TYPES, ALL_PARTNERSHIP_CATEGORIES, isKnownPartnershipCategory } from './partnership-categories.js';
 import { HttpError } from '../utils/http.js';
 
 export type ListParams = Record<string, string>;
@@ -24,7 +24,12 @@ export function listApplications(db: Db, params: ListParams) {
   const type = params.type;
   if (status === 'pending_review') query.$or = [{ status: { $exists: false } }, { status: null }, { status: { $in: ['pending_review', 'pending', 'Pending review', 'Pending Review', 'submitted'] } }];
   else if (['approved', 'rejected', 'more_information'].includes(status || '')) query.status = { $in: status === 'approved' ? ['approved', 'Approved', 'accepted'] : status === 'rejected' ? ['rejected', 'Rejected', 'declined'] : ['more_information', 'information_requested', 'needs_information'] };
-  if (category && PARTNERSHIP_CATEGORIES.some((item) => item.id === category)) query.partnershipCategory = { $in: [category, ...PARTNERSHIP_CATEGORIES.filter((item) => item.id === category).flatMap((item) => [item.title, item.model])] };
+  if (category && isKnownPartnershipCategory(category)) {
+    const entry = ALL_PARTNERSHIP_CATEGORIES.find((item) => item.id === category);
+    const values = entry ? [entry.id, entry.title, entry.model] : [category];
+    const categoryFilter = { $or: ['partnershipCategory', 'categoryId', 'partnerModel', 'category'].map((field) => ({ [field]: { $in: values } })) };
+    query.$and = Array.isArray(query.$and) ? [...query.$and, categoryFilter] : [categoryFilter];
+  }
   if (type && APPLICANT_TYPES.includes(type as typeof APPLICANT_TYPES[number])) query.applicantType = type;
   const from = params.from; const to = params.to;
   if (from || to) query.createdAt = { ...(from ? { $gte: new Date(`${from}T00:00:00.000Z`) } : {}), ...(to ? { $lte: new Date(`${to}T23:59:59.999Z`) } : {}) };

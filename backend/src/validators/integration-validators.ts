@@ -1,10 +1,13 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
+import { PARTNERSHIP_CATEGORIES } from '../../../shared/partnership-categories.js';
+
+const categoryIds = PARTNERSHIP_CATEGORIES.map((category) => category.id) as [string, ...string[]];
 
 export const integrationRequestSchema = z.object({
   sourceApplicationId: z.string().regex(/^[a-f0-9]{24}$/i),
   applicationReference: z.string().regex(/^TSW-[A-F0-9]{24}$/i),
   applicantType: z.enum(['individual', 'company']),
-  categoryId: z.enum(['agency-referral', 'white-label', 'technology-cloud', 'regional-reseller']),
+  categoryId: z.enum(categoryIds),
   partnerModel: z.string(),
   fullName: z.string().min(2),
   email: z.string().email(),

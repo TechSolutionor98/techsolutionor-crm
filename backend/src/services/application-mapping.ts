@@ -1,5 +1,5 @@
-import type { Db } from 'mongodb';
-import { PARTNERSHIP_CATEGORIES, type PartnershipCategoryId } from './partnership-categories.js';
+ï»¿import type { Db } from 'mongodb';
+import { ALL_PARTNERSHIP_CATEGORIES, type AnyPartnershipCategoryId } from './partnership-categories.js';
 export type ApplicationStatus = 'pending_review' | 'approved' | 'rejected' | 'more_information';
 
 export function normalizeApplicationStatus(value: unknown): 'pending_review' | 'approved' | 'rejected' | 'more_information' {
@@ -27,15 +27,15 @@ export function mapApplication(doc: Record<string, unknown>) {
   const first = text(read(doc, 'firstName', 'contact.firstName'));
   const last = text(read(doc, 'lastName', 'contact.lastName'));
   const applicantName = text(read(doc, 'applicantName', 'fullName', 'contactName', 'name')) || [first, last].filter(Boolean).join(' ') || company || 'Unnamed applicant';
-  const categoryRaw = text(read(doc, 'partnershipCategory', 'partnershipType', 'category', 'partnership.category'));
-  const category = PARTNERSHIP_CATEGORIES.find((entry) => entry.id === categoryRaw || entry.title.toLowerCase() === categoryRaw.toLowerCase() || entry.model.toLowerCase() === categoryRaw.toLowerCase());
+  const categoryRaw = text(read(doc, 'partnershipCategory', 'categoryId', 'partnerModel', 'partnershipType', 'category', 'partnership.category'));
+  const category = ALL_PARTNERSHIP_CATEGORIES.find((entry) => entry.id === categoryRaw || entry.title.toLowerCase() === categoryRaw.toLowerCase() || entry.model.toLowerCase() === categoryRaw.toLowerCase());
   const payout = object(read(doc, 'payoutInformation', 'payout', 'paymentDetails'));
   const payoutAccount = text(payout.accountNumber || payout.iban || payout.account || read(doc, 'payoutAccount', 'bankAccount'));
   const payoutInfo = Object.keys(payout).length ? {
     method: text(payout.method || payout.type),
     accountName: text(payout.accountName || payout.beneficiaryName),
     bankName: text(payout.bankName || payout.bank),
-    accountReference: payoutAccount ? '•'.repeat(Math.max(0, Math.min(8, payoutAccount.length - 4))) + payoutAccount.slice(-4) : '',
+    accountReference: payoutAccount ? 'â€¢'.repeat(Math.max(0, Math.min(8, payoutAccount.length - 4))) + payoutAccount.slice(-4) : '',
     country: text(payout.country),
   } : undefined;
   const id = String(doc._id);
@@ -74,9 +74,9 @@ export function mapApplication(doc: Record<string, unknown>) {
       const swift = text(bank.swift);
       return Object.keys(bank).length ? {
         bankName: text(bank.bankName), accountHolder: text(bank.accountHolder),
-        accountReference: accountNumber ? `••••${accountNumber.slice(-4)}` : '',
-        ibanReference: iban ? `••••${iban.slice(-4)}` : '',
-        swiftReference: swift ? `••••${swift.slice(-4)}` : '',
+        accountReference: accountNumber ? `â€¢â€¢â€¢â€¢${accountNumber.slice(-4)}` : '',
+        ibanReference: iban ? `â€¢â€¢â€¢â€¢${iban.slice(-4)}` : '',
+        swiftReference: swift ? `â€¢â€¢â€¢â€¢${swift.slice(-4)}` : '',
         bankCountry: text(bank.bankCountry), currency: text(bank.currency),
       } : undefined;
     })(),
@@ -97,4 +97,4 @@ export function mapApplication(doc: Record<string, unknown>) {
 }
 
 export function escapeRegex(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
-export type { PartnershipCategoryId };
+export type { AnyPartnershipCategoryId };

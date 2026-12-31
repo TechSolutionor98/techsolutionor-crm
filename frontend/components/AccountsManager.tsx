@@ -7,13 +7,13 @@ import { AdminDataTable, type Column } from './AdminDataTable';
 import { adminFetch, adminList } from '@/lib/admin-client';
 import { StatusPill } from './StatusPill';
 import { AccessibleDialog } from './AccessibleDialog';
+import { CATEGORY_LABELS, NEW_CATEGORY_OPTIONS, isKnownPartnershipCategory } from '@/lib/partnership-domain/categories';
 
 type Account = { id: string; accountReference: string; name: string; email: string; companyName?: string; applicantType: string; partnershipCategory: string; role: string; status: string; applicationId?: string | null; applicationReference?: string; createdAt?: string; parentAgent?: { id?: string; name: string; reference: string } | null; application?: { id: string; reference: string; status: string } | null; subAgents?: Array<{ id: string; name: string; reference: string; status: string }> };
 type Application = { id: string; reference: string; applicantName: string; companyName: string; email: string; applicantType: string; category: string; categoryLabel: string; status: string };
 type Invitation = { id: string; accountId?: string; account?: { id?: string; accountReference?: string }; status: string; deliveryStatus: string; createdAt: string; expiresAt: string };
 type Stats = { total: number; pending: number; active: number; suspended: number; disabled: number };
 type Dialog = 'create' | 'view' | 'status' | 'invite' | null;
-const categoryLabels: Record<string, string> = { 'agency-referral': 'Agency Referral', 'white-label': 'White Label', 'technology-cloud': 'Technology & Cloud', 'regional-reseller': 'Regional Reseller' };
 const control = 'focus-ring min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700';
 const primary = 'focus-ring inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white hover:bg-[#153f24] disabled:cursor-not-allowed disabled:opacity-50';
 const secondary = 'focus-ring inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -185,7 +185,7 @@ export function AccountsManager() {
     { key: 'account', label: 'Partner', render: item => <button type="button" onClick={() => void showDetails(item)} className="focus-ring block min-w-36 max-w-56 rounded text-left"><span className="block font-semibold text-slate-900">{item.name}</span>{item.companyName && <span className="block truncate text-xs text-slate-600" title={item.companyName}>{item.companyName}</span>}<span className="mt-0.5 block break-all text-xs text-slate-500">{item.email}</span></button> },
     { key: 'reference', label: 'Reference', render: item => <div className="flex items-center gap-1 whitespace-nowrap"><span className="font-mono text-xs font-semibold text-[#1B4E2C]">{item.accountReference}</span><Action label="Copy account reference" onClick={() => void copyReference(item.accountReference)}><Copy size={14} aria-hidden="true"/></Action></div> },
     { key: 'application', label: 'Application', render: item => item.applicationReference ? <button type="button" title={item.applicationReference} onClick={() => router.push(`/admin/applications?q=${encodeURIComponent(item.applicationReference || '')}`)} className="focus-ring whitespace-nowrap rounded text-xs font-semibold text-[#1B4E2C] underline-offset-2 hover:underline">{item.applicationReference.length > 17 ? `${item.applicationReference.slice(0, 8)}…${item.applicationReference.slice(-6)}` : item.applicationReference}</button> : <span className="whitespace-nowrap text-xs text-slate-500">{item.applicationId ? 'Unavailable' : 'Direct account'}</span> },
-    { key: 'relationship', label: 'Role & partnership', render: item => <div className="min-w-28 max-w-40"><span className="font-medium capitalize text-slate-800">{item.role.replace(/_/g, ' ')}</span><span className="mt-0.5 block text-xs text-slate-500" title={item.parentAgent?.name}>{item.parentAgent ? `Agent: ${item.parentAgent.name}` : categoryLabels[item.partnershipCategory] || item.partnershipCategory}</span><span className="block text-xs capitalize text-slate-500">{item.applicantType}</span></div> },
+    { key: 'relationship', label: 'Role & partnership', render: item => <div className="min-w-28 max-w-40"><span className="font-medium capitalize text-slate-800">{item.role.replace(/_/g, ' ')}</span><span className="mt-0.5 block text-xs text-slate-500" title={item.parentAgent?.name}>{item.parentAgent ? `Agent: ${item.parentAgent.name}` : CATEGORY_LABELS[item.partnershipCategory] || item.partnershipCategory}</span><span className="block text-xs capitalize text-slate-500">{item.applicantType}</span></div> },
     { key: 'created', label: 'Created', render: item => <span className="whitespace-nowrap text-xs text-slate-600">{formatDate(item.createdAt)}</span> },
     { key: 'invite', label: 'Invitation', render: item => { const invite = latestInvitation(item); return <div className="min-w-24 text-xs text-slate-600">{invite ? <><StatusPill status={invitationStatus(invite)}/><span className="mt-1 block capitalize">{invite.deliveryStatus?.replace(/_/g, ' ') || 'Delivery unknown'}</span></> : invitationsKnown ? 'Not initiated' : 'Not verified'}</div>; } },
     { key: 'status', label: 'Status', render: item => <StatusPill status={item.status}/> },
@@ -217,7 +217,7 @@ export function AccountsManager() {
       <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-slate-50 p-4"><div><h3 className="text-lg font-semibold">{selected.name}</h3><p className="break-all text-sm text-slate-600">{selected.email}</p><p className="mt-1 font-mono text-xs text-[#1B4E2C]">{selected.accountReference}</p></div><StatusPill status={selected.status}/></div>
       {detailLoading && <p role="status" className="text-sm text-slate-500">Loading account details…</p>}
       {detailError && <p role="alert" className="text-sm text-rose-700">{detailError}</p>}
-      <div className="grid gap-3 sm:grid-cols-2">{[['Role', selected.role.replace(/_/g,' ')], ['Applicant type', selected.applicantType], ['Company', selected.companyName], ['Partnership', categoryLabels[selected.partnershipCategory] || selected.partnershipCategory], ['Parent agent', selected.parentAgent?.name], ['Created', formatDate(selected.createdAt)], ['Linked application', selected.application?.reference || selected.applicationReference], ['Latest invitation', invitationStatus(latestInvitation(selected)) || (invitationsKnown ? 'Not initiated' : 'Not verified')]].map(([label, value]) => <div key={label}><p className="text-xs font-semibold uppercase text-slate-500">{label}</p><p className="mt-1 break-words text-sm capitalize text-slate-900">{value || '—'}</p></div>)}</div>
+      <div className="grid gap-3 sm:grid-cols-2">{[['Role', selected.role.replace(/_/g,' ')], ['Applicant type', selected.applicantType], ['Company', selected.companyName], ['Partnership', CATEGORY_LABELS[selected.partnershipCategory] || selected.partnershipCategory], ['Parent agent', selected.parentAgent?.name], ['Created', formatDate(selected.createdAt)], ['Linked application', selected.application?.reference || selected.applicationReference], ['Latest invitation', invitationStatus(latestInvitation(selected)) || (invitationsKnown ? 'Not initiated' : 'Not verified')]].map(([label, value]) => <div key={label}><p className="text-xs font-semibold uppercase text-slate-500">{label}</p><p className="mt-1 break-words text-sm capitalize text-slate-900">{value || '—'}</p></div>)}</div>
       {selected.subAgents && selected.subAgents.length > 0 && <div className="border-t border-slate-200 pt-3"><h4 className="text-sm font-semibold">Own sub-agents</h4><ul className="mt-2 space-y-2">{selected.subAgents.map(child => <li key={child.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 p-2 text-sm"><span>{child.name} <span className="text-xs text-slate-500">{child.reference}</span></span><StatusPill status={child.status}/></li>)}</ul></div>}
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">{selected.status === 'pending_activation' && <button type="button" onClick={() => openInvite(selected)} className={primary}><MailPlus size={16} aria-hidden="true"/>{canInvite(selected) ? 'Initiate invitation' : 'View invitations'}</button>}{(selected.status === 'active' || selected.status === 'suspended') && <button type="button" onClick={() => openStatus(selected)} className={secondary}>{selected.status === 'active' ? 'Suspend account' : 'Reactivate account'}</button>}<button type="button" onClick={dismiss} className={secondary}>Close</button></div>
     </div>}</AccessibleDialog>
@@ -240,7 +240,7 @@ function CreateAccountForm({ initialApplicationId, onDone, onBusy }: { initialAp
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [type, setType] = useState('individual');
-  const [category, setCategory] = useState('agency-referral');
+  const [category, setCategory] = useState('agents-and-companies');
   const [role, setRole] = useState('agent');
   const [parentAgentId, setParentAgentId] = useState('');
   const [agents, setAgents] = useState<Account[]>([]);
@@ -271,7 +271,7 @@ function CreateAccountForm({ initialApplicationId, onDone, onBusy }: { initialAp
         const result = await adminFetch<{ item: Application }>(`/api/admin/applications/${encodeURIComponent(applicationId)}`);
         const item = result.item;
         if (item.status !== 'approved') throw new Error('Only an approved application can be linked.');
-        if (!item.email || !item.applicantName || !['individual', 'company'].includes(item.applicantType) || !categoryLabels[item.category]) throw new Error('The approved application is missing required account details. Review it before continuing.');
+        if (!item.email || !item.applicantName || !['individual', 'company'].includes(item.applicantType) || !isKnownPartnershipCategory(item.category)) throw new Error('The approved application is missing required account details. Review it before continuing.');
         // Existing account endpoint supports email search; creation remains protected by backend uniqueness.
         const accounts = await adminList<Account>(`/api/admin/accounts?limit=100&q=${encodeURIComponent(item.email)}`);
         if (!active) return;
@@ -296,7 +296,7 @@ function CreateAccountForm({ initialApplicationId, onDone, onBusy }: { initialAp
   }, [mode, role]);
 
   function changeMode(value: 'linked' | 'direct') {
-    setMode(value); setApplicationId(''); setName(''); setEmail(''); setType('individual'); setCategory('agency-referral'); setRole('agent'); setParentAgentId(''); setError('');
+    setMode(value); setApplicationId(''); setName(''); setEmail(''); setType('individual'); setCategory('agents-and-companies'); setRole('agent'); setParentAgentId(''); setError('');
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -328,7 +328,7 @@ function CreateAccountForm({ initialApplicationId, onDone, onBusy }: { initialAp
     <Field label="Email address" value={email} onChange={setEmail} type="email" required readOnly={mode === 'linked'} disabled={busy}/>
     <div className="grid gap-3 sm:grid-cols-2">
       <Select label="Applicant type" value={type} onChange={setType} options={['individual','company']} disabled={mode === 'linked' || busy}/>
-      <Select label="Partnership category" value={category} onChange={setCategory} options={Object.entries(categoryLabels).map(([value, label]) => `${value}|${label}`)} disabled={mode === 'linked' || busy}/>
+      <Select label="Partnership category" value={category} onChange={setCategory} options={mode === 'linked' && category && !NEW_CATEGORY_OPTIONS.some(option => option.startsWith(`${category}|`)) ? [...NEW_CATEGORY_OPTIONS, `${category}|${CATEGORY_LABELS[category] || category}`] : NEW_CATEGORY_OPTIONS} disabled={mode === 'linked' || busy}/>
       <Select label="Account role" value={role} onChange={value => { setRole(value); if (value === 'agent') setParentAgentId(''); }} options={['agent','sub_agent']} disabled={mode === 'linked' || busy}/>
       {mode === 'direct' && role === 'sub_agent' && <Select label="Parent Agent" value={parentAgentId} onChange={setParentAgentId} options={agents.map(agent => `${agent.id}|${agent.name} (${agent.accountReference})`)} placeholder="Select an active Agent" disabled={busy}/>}
     </div>

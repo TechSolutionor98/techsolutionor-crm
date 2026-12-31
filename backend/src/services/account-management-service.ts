@@ -1,7 +1,7 @@
 import type { Db } from 'mongodb';
 import { ObjectId } from 'mongodb';
 import { escapeRegex } from './application-mapping.js';
-import { isApplicantType, isPartnershipCategory } from './partnership-categories.js';
+import { isApplicantType, isPartnershipCategory, isKnownPartnershipCategory } from './partnership-categories.js';
 import { ACCOUNT_ROLES, ACCOUNT_STATUSES, canTransitionAccountStatus, requiresStatusReason } from './account-policy.js';
 import { normalizeApplicationStatus, mapApplication } from './application-mapping.js';
 import { normalizeEmail } from '../utils/password.js';
@@ -111,7 +111,7 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'VALIDATION_ERROR', 'Enter a valid account email.');
   if (!name) throw new HttpError(400, 'VALIDATION_ERROR', 'Enter the account holder name.');
   if (!isApplicantType(applicantType)) throw new HttpError(400, 'VALIDATION_ERROR', 'Choose Individual or Company as the applicant type.');
-  if (!isPartnershipCategory(category)) throw new HttpError(400, 'VALIDATION_ERROR', 'Choose a supported partnership category.');
+  if (!category || !isKnownPartnershipCategory(category)) throw new HttpError(400, 'VALIDATION_ERROR', 'Choose a supported partnership category.');
   if (!ACCOUNT_ROLES.includes(role as typeof ACCOUNT_ROLES[number])) throw new HttpError(400, 'VALIDATION_ERROR', 'Choose Agent or Sub-Agent as the account role.');
   if (role === 'sub_agent' && !parentAgentId) throw new HttpError(400, 'VALIDATION_ERROR', 'Choose a valid parent Agent for this Sub-Agent.');
   if (role === 'agent' && parentIdText) throw new HttpError(400, 'VALIDATION_ERROR', 'Agent accounts cannot be assigned a parent.');
@@ -127,7 +127,11 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
     if (application.applicantName.trim().slice(0, 160) !== name || application.applicantType !== applicantType || application.category !== category) {
       throw new HttpError(409, 'VALIDATION_ERROR', 'Account name, applicant type and partnership category must match the approved application.');
     }
+    // Historical applications keep their legacy category; only the linked application may use it.
     if (await accounts.findOne({ applicationId } as never)) throw new HttpError(409, 'DUPLICATE', 'A CRM account has already been created for this application.');
+  } else if (!isPartnershipCategory(category)) {
+    // New direct accounts must use one of the four current categories.
+    throw new HttpError(400, 'VALIDATION_ERROR', 'Choose a supported partnership category.');
   }
   await assertEmailAvailable(db, email);
   if (role === 'sub_agent') {

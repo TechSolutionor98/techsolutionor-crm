@@ -37,8 +37,8 @@ beforeAll(async () => {
   app = createApp();
   db.collection('partnership_admin_users').docs.push({ _id: ADMIN_ID, name: 'Super Admin', email: 'super@example.com', normalizedEmail: 'super@example.com', role: 'super_admin', status: 'active', passwordHash: await hash('ValidPass123') });
   db.collection('partner_accounts').docs.push({ _id: AGENT_ID, name: 'Agent One', email: 'agent@example.com', normalizedEmail: 'agent@example.com', role: 'agent', status: 'active', passwordHash: await hash('AgentPass123'), accountReference: 'TS-AG-001', applicantType: 'individual', partnershipCategory: 'agency-referral', applicationId: APP1_ID });
-  db.collection('partner_accounts').docs.push({ _id: SUBAGENT_ID, name: 'Sub Agent One', email: 'sub@example.com', normalizedEmail: 'sub@example.com', role: 'sub_agent', status: 'active', passwordHash: await hash('SubPass123'), parentAgentId: AGENT_ID, accountReference: 'TS-SB-001', applicantType: 'individual', partnershipCategory: 'agency-referral' });
-  db.collection('partner_accounts').docs.push({ _id: OTHER_AGENT_ID, name: 'Other Agent', email: 'other@example.com', normalizedEmail: 'other@example.com', role: 'agent', status: 'active', passwordHash: await hash('OtherPass123'), accountReference: 'TS-AG-002', applicantType: 'company', partnershipCategory: 'white-label' });
+  db.collection('partner_accounts').docs.push({ _id: SUBAGENT_ID, name: 'Sub Agent One', email: 'sub@example.com', normalizedEmail: 'sub@example.com', role: 'sub_agent', status: 'active', passwordHash: await hash('SubPass123'), parentAgentId: AGENT_ID, accountReference: 'TS-SB-001', applicantType: 'individual', partnershipCategory: 'agents-and-companies' });
+  db.collection('partner_accounts').docs.push({ _id: OTHER_AGENT_ID, name: 'Other Agent', email: 'other@example.com', normalizedEmail: 'other@example.com', role: 'agent', status: 'active', passwordHash: await hash('OtherPass123'), accountReference: 'TS-AG-002', applicantType: 'company', partnershipCategory: 'software-builders' });
   db.collection('role_permissions').docs.push({ role: 'agent', overrides: { sub_agents: { create: true, edit: true, manage: true }, invitations: { create: true }, applications: { edit: true }, settings: { edit: true, manage: true } } });
   db.collection('partner_applications').docs.push({ _id: APP1_ID, applicationReference: 'APP-001', status: 'pending_review', applicantType: 'individual', partnershipCategory: 'agency-referral', email: 'applicant1@example.com', firstName: 'Test', lastName: 'One', createdAt: new Date('2026-01-15'), updatedAt: new Date('2026-01-15') });
   db.collection('partner_applications').docs.push({ _id: APP2_ID, applicationReference: 'APP-002', status: 'approved', applicantType: 'company', partnershipCategory: 'white-label', email: 'company@example.com', companyName: 'Test Company Ltd', createdAt: new Date('2026-01-20'), updatedAt: new Date('2026-01-20') });
@@ -90,7 +90,7 @@ describe('Partner workspaces (mock DB)', () => {
 
   it('agent creates a pending sub-agent without password, session, or invitation', async () => {
     const cookie = await agentCookie();
-    const res = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'New Sub Agent', email: 'new.sub@example.com', applicantType: 'company', partnershipCategory: 'white-label' });
+    const res = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'New Sub Agent', email: 'new.sub@example.com', applicantType: 'company', partnershipCategory: 'software-builders' });
     expect(res.status).toBe(201);
     expect(res.body.data.invitationCreated).toBe(false);
     expect(res.body.data.item.status).toBe('pending_activation');
@@ -103,7 +103,7 @@ describe('Partner workspaces (mock DB)', () => {
 
   it('agent manually initiates a separate sub-agent invitation with SMTP failure persisted', async () => {
     const cookie = await agentCookie();
-    const created = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Invite Sub', email: 'invite.sub@example.com', applicantType: 'individual', partnershipCategory: 'agency-referral' });
+    const created = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Invite Sub', email: 'invite.sub@example.com', applicantType: 'individual', partnershipCategory: 'agents-and-companies' });
     const invite = await request(app).post('/api/partner/invitations').set('Cookie', cookie).send({ accountId: created.body.data.item.id });
     expect(invite.status).toBe(201);
     expect(invite.body.data.item.status).toBe('pending');
@@ -113,7 +113,7 @@ describe('Partner workspaces (mock DB)', () => {
 
   it('blocks pending_activation to active transition (invitation-only activation)', async () => {
     const cookie = await agentCookie();
-    const created = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Pending Sub', email: 'pending.sub@example.com', applicantType: 'individual', partnershipCategory: 'agency-referral' });
+    const created = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Pending Sub', email: 'pending.sub@example.com', applicantType: 'individual', partnershipCategory: 'agents-and-companies' });
     const res = await request(app).patch(`/api/partner/sub-agents/${created.body.data.item.id}`).set('Cookie', cookie).send({ status: 'active' });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INVALID_STATUS_TRANSITION');
@@ -144,7 +144,7 @@ describe('Partner workspaces (mock DB)', () => {
 
   it('prevents sub-agent from creating or managing sub-agents', async () => {
     const cookie = await subAgentCookie();
-    const create = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Illegal Sub', email: 'illegal.sub@example.com', applicantType: 'individual', partnershipCategory: 'agency-referral' });
+    const create = await request(app).post('/api/partner/sub-agents').set('Cookie', cookie).send({ name: 'Illegal Sub', email: 'illegal.sub@example.com', applicantType: 'individual', partnershipCategory: 'agents-and-companies' });
     expect(create.status).toBe(403);
     const patch = await request(app).patch(`/api/partner/sub-agents/${SUBAGENT_ID}`).set('Cookie', cookie).send({ name: 'Illegal Rename' });
     expect(patch.status).toBe(403);

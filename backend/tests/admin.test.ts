@@ -24,6 +24,7 @@ const SUBAGENT_ID = '333333333333333333333333';
 const APP1_ID = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const APP2_ID = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const APP3_ID = 'cccccccccccccccccccccccc';
+const APP4_ID = 'dddddddddddddddddddddddd';
 
 beforeAll(async () => {
   app = createApp();
@@ -33,6 +34,7 @@ beforeAll(async () => {
   db.collection('partner_applications').docs.push({ _id: APP1_ID, applicationReference: 'APP-001', status: 'pending_review', applicantType: 'individual', partnershipCategory: 'agency-referral', email: 'applicant1@example.com', firstName: 'Test', lastName: 'One', createdAt: new Date('2026-01-15'), updatedAt: new Date('2026-01-15') });
   db.collection('partner_applications').docs.push({ _id: APP2_ID, applicationReference: 'APP-002', status: 'approved', applicantType: 'company', partnershipCategory: 'white-label', email: 'company@example.com', companyName: 'Test Company Ltd', createdAt: new Date('2026-01-20'), updatedAt: new Date('2026-01-20') });
   db.collection('partner_applications').docs.push({ _id: APP3_ID, applicationReference: 'APP-003', status: 'rejected', applicantType: 'individual', partnershipCategory: 'regional-reseller', email: 'applicant3@example.com', firstName: 'Test', lastName: 'Three', createdAt: new Date('2026-02-01'), updatedAt: new Date('2026-02-01') });
+  db.collection('partner_applications').docs.push({ _id: APP4_ID, applicationReference: 'APP-004', status: 'approved', applicantType: 'company', partnershipCategory: 'software-builders', email: 'builder@example.com', companyName: 'Builder Studio', createdAt: new Date('2026-03-01'), updatedAt: new Date('2026-03-01') });
   setDatabaseOverride(db as unknown as any);
 });
 
@@ -43,7 +45,7 @@ beforeEach(async () => {
   db.collection('partnership_audit_events').docs.length = 0;
   db.collection('partner_admin_notes').docs.length = 0;
   db.collection('activation_invitations').docs.length = 0;
-  db.collection('partner_applications').docs.forEach((d) => { d.status = d._id === APP1_ID ? 'pending_review' : d._id === APP2_ID ? 'approved' : 'rejected'; delete d.accountId; });
+  db.collection('partner_applications').docs.forEach((d) => { d.status = d._id === APP1_ID ? 'pending_review' : (d._id === APP2_ID || d._id === APP4_ID) ? 'approved' : 'rejected'; delete d.accountId; });
   db.collection('partner_accounts').docs.forEach((d) => { d.status = 'active'; d.revokedAt = undefined; d.revokedReason = undefined; });
   db.collection('partner_accounts').docs = db.collection('partner_accounts').docs.filter((d) => d._id === AGENT_ID || d._id === SUBAGENT_ID);
 });
@@ -86,9 +88,9 @@ describe('Dashboard overview (mock DB)', () => {
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     const data = res.body.data;
-    expect(data.metrics.totalApplications).toBe(3);
+    expect(data.metrics.totalApplications).toBe(4);
     expect(data.metrics.pendingApplications).toBe(1);
-    expect(data.metrics.approvedApplications).toBe(1);
+    expect(data.metrics.approvedApplications).toBe(2);
     expect(data.metrics.rejectedApplications).toBe(1);
     expect(data.metrics.agents).toBe(1);
     expect(data.metrics.subAgents).toBe(1);
@@ -101,8 +103,16 @@ describe('Dashboard overview (mock DB)', () => {
     expect(res.status).toBe(200);
     const catDist = res.body.data.categoryDistribution;
     expect(Array.isArray(catDist)).toBe(true);
-    const agency = catDist.find((c: any) => c.key === 'agency-referral' || c.key === 'agency-and-referral');
-    if (agency) expect(agency.value).toBe(1);
+    expect(catDist.slice(0, 4).map((c: any) => c.key)).toEqual([
+      'agents-and-companies', 'software-builders', 'product-api-integration', 'agency-partnerships',
+    ]);
+    // Historical rows seeded with legacy ids are still counted, not remapped.
+    const legacy = catDist.find((c: any) => c.key === 'agency-referral');
+    expect(legacy?.value).toBe(1);
+    const legacyWhiteLabel = catDist.find((c: any) => c.key === 'white-label');
+    expect(legacyWhiteLabel?.value).toBe(1);
+    const legacyReseller = catDist.find((c: any) => c.key === 'regional-reseller');
+    expect(legacyReseller?.value).toBe(1);
   });
 });
 
@@ -111,7 +121,7 @@ describe('Partner applications (mock DB)', () => {
     const cookie = await loginAdmin();
     const res = await request(app).get('/api/admin/applications?limit=2&page=1').set('Cookie', cookie);
     expect(res.status).toBe(200);
-    expect(res.body.data.total).toBe(3);
+    expect(res.body.data.total).toBe(4);
     expect(res.body.data.items.length).toBe(2);
     expect(res.body.data.pages).toBe(2);
   });
@@ -141,7 +151,7 @@ describe('Partner applications (mock DB)', () => {
 
   it('returns 404 for unknown application', async () => {
     const cookie = await loginAdmin();
-    const res = await request(app).get('/api/admin/applications/dddddddddddddddddddddddd').set('Cookie', cookie);
+    const res = await request(app).get('/api/admin/applications/eeeeeeeeeeeeeeeeeeeeeeee').set('Cookie', cookie);
     expect(res.status).toBe(404);
   });
 
@@ -194,6 +204,46 @@ describe('Partner accounts (mock DB)', () => {
     expect(res.body.data.item.status).toBe('pending_activation');
   });
 
+  it('keeps historical legacy category when creating an account from its approved application', async () => {
+    const cookie = await loginAdmin();
+    const res = await request(app).post('/api/admin/accounts').set('Cookie', cookie).send({
+      applicationId: APP2_ID,
+      email: 'company@example.com',
+      name: 'Test Company Ltd',
+      applicantType: 'company',
+      partnershipCategory: 'white-label',
+      role: 'agent',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.item.partnershipCategory).toBe('white-label');
+  });
+
+  it('creates an account from an approved application using a new category', async () => {
+    const cookie = await loginAdmin();
+    const res = await request(app).post('/api/admin/accounts').set('Cookie', cookie).send({
+      applicationId: APP4_ID,
+      email: 'builder@example.com',
+      name: 'Builder Studio',
+      applicantType: 'company',
+      partnershipCategory: 'software-builders',
+      role: 'agent',
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.data.item.partnershipCategory).toBe('software-builders');
+  });
+
+  it('rejects legacy categories for new direct accounts', async () => {
+    const cookie = await loginAdmin();
+    const res = await request(app).post('/api/admin/accounts').set('Cookie', cookie).send({
+      email: 'legacy.direct@example.com',
+      name: 'Legacy Direct',
+      applicantType: 'individual',
+      partnershipCategory: 'agency-referral',
+      role: 'agent',
+    });
+    expect(res.status).toBe(400);
+  });
+
   it('rejects duplicate account for same application', async () => {
     const cookie = await loginAdmin();
     const payload = {
@@ -216,7 +266,7 @@ describe('Partner accounts (mock DB)', () => {
       email: 'newsub@example.com',
       name: 'New Sub',
       applicantType: 'individual',
-      partnershipCategory: 'agency-referral',
+      partnershipCategory: 'agents-and-companies',
       role: 'sub_agent',
     });
     expect(res.status).toBe(400);
@@ -238,7 +288,7 @@ describe('Activation invitations (mock DB)', () => {
       email: 'invitee@example.com',
       name: 'Invitee Test',
       applicantType: 'individual',
-      partnershipCategory: 'agency-referral',
+      partnershipCategory: 'agents-and-companies',
       role: 'agent',
     });
     expect(createRes.status).toBe(201);
@@ -272,7 +322,7 @@ describe('Activation invitations (mock DB)', () => {
       email: 'revoke@example.com',
       name: 'Revoke Test',
       applicantType: 'individual',
-      partnershipCategory: 'technology-cloud',
+      partnershipCategory: 'product-api-integration',
       role: 'agent',
     });
     const accountId = createRes.body.data.item.id;

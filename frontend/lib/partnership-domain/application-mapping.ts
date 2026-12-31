@@ -1,5 +1,5 @@
 import { ObjectId, type Document } from 'mongodb';
-import { PARTNERSHIP_CATEGORIES } from './categories';
+import { ALL_PARTNERSHIP_CATEGORIES } from './categories';
 
 export type ApplicationStatus = 'pending_review' | 'approved' | 'rejected' | 'more_information';
 
@@ -33,8 +33,8 @@ export function mapApplication(doc: Document) {
   const first = text(read(doc, 'firstName', 'contact.firstName'));
   const last = text(read(doc, 'lastName', 'contact.lastName'));
   const applicantName = text(read(doc, 'applicantName', 'fullName', 'contactName', 'name')) || [first, last].filter(Boolean).join(' ') || company || 'Unnamed applicant';
-  const categoryRaw = text(read(doc, 'partnershipCategory', 'partnershipType', 'category', 'partnership.category'));
-  const category = PARTNERSHIP_CATEGORIES.find((entry) => entry.id === categoryRaw || entry.title.toLowerCase() === categoryRaw.toLowerCase() || entry.model.toLowerCase() === categoryRaw.toLowerCase());
+  const categoryRaw = text(read(doc, 'partnershipCategory', 'categoryId', 'partnerModel', 'partnershipType', 'category', 'partnership.category'));
+  const category = ALL_PARTNERSHIP_CATEGORIES.find((entry) => entry.id === categoryRaw || entry.title.toLowerCase() === categoryRaw.toLowerCase() || entry.model.toLowerCase() === categoryRaw.toLowerCase());
   const payout = object(read(doc, 'payoutInformation', 'payout', 'paymentDetails'));
   const payoutAccount = text(payout.accountNumber || payout.iban || payout.account || read(doc, 'payoutAccount', 'bankAccount'));
   const payoutInfo = Object.keys(payout).length ? {

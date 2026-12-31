@@ -7,9 +7,10 @@ import { AdminDataTable, type Column } from './AdminDataTable';
 import { adminFetch, adminList } from '@/lib/admin-client';
 import { StatusPill } from './StatusPill';
 import { AccessibleDialog } from './AccessibleDialog';
+import { ALL_CATEGORY_OPTIONS } from '@/lib/partnership-domain/categories';
 
 type Application = { id: string; reference: string; applicantName: string; companyName: string; applicantType: string; email: string; phone: string; category: string; categoryLabel: string; status: string; statusLabel: string; submittedAt: string | null; country: string; website: string; address: string; businessDescription: string; partnerExperience: string; expectedVolume: string; payoutInfo?: { method: string; accountName: string; bankName: string; accountReference: string; country: string }; agreementAccepted: boolean; signatureName: string; signatureDate: string; rejectionReason: string; internalNotes: string };
-const categories = [['agency-referral', 'Agency Referral'], ['white-label', 'White Label'], ['technology-cloud', 'Technology & Cloud'], ['regional-reseller', 'Regional Reseller']];
+const categories = ALL_CATEGORY_OPTIONS.map((option) => { const [value, ...label] = option.split('|'); return [value, label.join('|')] as const; });
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 

@@ -5,16 +5,11 @@ import { loadEnv } from '../config/env.js';
 import { verifyIntegrationSignature } from '../utils/integration-signature.js';
 import { integrationRequestSchema } from '../validators/integration-validators.js';
 import { createLogger } from '../config/logger.js';
-import { PARTNERSHIP_CATEGORY_BY_ID } from '../../../shared/index.js';
+import { PARTNERSHIP_CATEGORY_BY_ID, CATEGORY_FIELD_IDS } from '../../../shared/index.js';
 
 const WINDOW = 60_000;
 const MAX_BYTES = 512_000;
-const categoryFields: Record<string, string[]> = {
-  'agency-referral': ['businessDevelopmentExperience','existingClientNetwork','targetIndustries','targetMarkets','servicesOfInterest','expectedReferralOpportunities','additionalInformation'],
-  'white-label': ['servicesRequired','existingClientBase','currentDevelopmentCapabilities','preferredCollaborationModel','typicalProjectRequirements','expectedProjectOpportunities','additionalRequirements'],
-  'technology-cloud': ['technicalExpertise','technologyStack','existingPlatforms','integrationRequirements','cloudExperience','preferredTechnicalCollaboration','additionalTechnicalInformation'],
-  'regional-reseller': ['targetRegion','salesDistributionExperience','targetIndustries','existingBusinessNetwork','servicesOfInterest','regionalBusinessOpportunities','additionalDistributionRequirements'],
-};
+const categoryFields: Record<string, string[]> = CATEGORY_FIELD_IDS;
 
 export type IntegrationResult = { status: number; body: Record<string, unknown> };
 
