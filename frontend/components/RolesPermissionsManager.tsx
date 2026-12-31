@@ -1,10 +1,11 @@
 'use client';
 
-'use client';
 
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
 import type { PermissionAction, PermissionMatrix, PermissionResource, Role } from '@/lib/rbac-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 type RoleEntry = { role: Role; permissions: PermissionMatrix; overrides: Record<string, Record<string, boolean>> | null; updatedAt: string | null };
 type RolesPayload = { actions: PermissionAction[]; resources: PermissionResource[]; roles: RoleEntry[] };
 
@@ -19,6 +20,7 @@ export function RolesPermissionsPage() {
   return <RolesPermissionsManager />;
 }
 export function RolesPermissionsManager() {
+  const { toast, showToast, clearToast } = useToast();
   const [payload, setPayload] = useState<RolesPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,7 +47,7 @@ export function RolesPermissionsManager() {
         next[entry.role] = row;
       }
       setDraft(next);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Role permissions could not be loaded.'); }
+    } catch (cause) { const message = cause instanceof Error ? cause.message : 'Role permissions could not be loaded.'; setError(message); showToast(message, 'error'); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -63,9 +65,11 @@ export function RolesPermissionsManager() {
       const response = await fetch(`/api/admin/roles/${role}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ overrides }) });
       const body = await response.json();
       if (!response.ok || !body?.ok) throw new Error(body?.error?.message || 'Permissions could not be saved.');
-      setNotice(`${ROLE_LABELS[role]} permissions saved.`);
+      const saved = `${ROLE_LABELS[role]} permissions saved.`;
+      setNotice(saved);
+      showToast(saved, 'success');
       await load();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Permissions could not be saved.'); }
+    } catch (cause) { const message = cause instanceof Error ? cause.message : 'Permissions could not be saved.'; setError(message); showToast(message, 'error'); }
     finally { setBusyRole(null); }
   }
 
@@ -73,11 +77,12 @@ export function RolesPermissionsManager() {
     setDraft((current) => ({ ...current, [role]: { ...(current[role] || {}), [key]: value } }));
   }
 
-  if (loading && !payload) return <div className="space-y-5" aria-busy="true" aria-label="Loading roles"><div className="h-9 w-72 animate-pulse rounded bg-slate-200" /><div className="h-96 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" /></div>;
-  if (error && !payload) return <section className="rounded-xl border border-rose-200 bg-rose-50 p-6" role="alert"><h1 className="text-lg font-semibold text-rose-950">Roles unavailable</h1><p className="mt-1 text-sm text-rose-800">{error}</p><button type="button" onClick={() => void load()} className="focus-ring mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 py-2 text-sm font-semibold text-white hover:bg-[#153f24]"><RefreshCw size={15} aria-hidden="true" />Retry</button></section>;
+  if (loading && !payload) return <div className="space-y-5" aria-busy="true" aria-label="Loading roles"><Toast message={toast?.message} type={toast?.type} onClose={clearToast} /><div className="h-9 w-72 animate-pulse rounded bg-slate-200" /><div className="h-96 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" /></div>;
+  if (error && !payload) return <><Toast message={toast?.message} type={toast?.type} onClose={clearToast} /><section className="rounded-xl border border-rose-200 bg-rose-50 p-6" role="alert"><h1 className="text-lg font-semibold text-rose-950">Roles unavailable</h1><p className="mt-1 text-sm text-rose-800">{error}</p><button type="button" onClick={() => void load()} className="focus-ring mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 py-2 text-sm font-semibold text-white hover:bg-[#153f24]"><RefreshCw size={15} aria-hidden="true" />Retry</button></section></>;
   if (!payload) return null;
 
   return <div className="space-y-6">
+    <Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#1B4E2C]">Access control</p><h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">Roles &amp; permissions</h1><p className="mt-1 max-w-2xl text-sm text-slate-600">Super Admin authority is fixed. Agent and Sub-Agent access is granted page by page and action by action. Changes apply to new API requests immediately.</p></div><button type="button" onClick={() => void load()} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"><RefreshCw size={15} aria-hidden="true" />Refresh</button></div>
     {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm text-emerald-900">{notice}</div>}
     {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-900">{error}</div>}

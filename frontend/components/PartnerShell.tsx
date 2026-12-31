@@ -6,6 +6,8 @@ import { useState } from 'react';
 import { Activity, BriefcaseBusiness, ChevronRight, FileText, FolderKanban, LayoutDashboard, LogOut, Menu, Network, PanelLeftClose, PanelLeftOpen, Settings, Target, Users, Wrench, X } from 'lucide-react';
 import type { PartnerProfile } from '../../shared/partner.js';
 import { hasPermission, type PermissionMatrix, type PermissionResource } from '@/lib/rbac-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type NavItem = { href: string; label: string; icon: typeof LayoutDashboard; resource: PermissionResource; action: 'view' | 'create' | 'edit' | 'manage' };
 
@@ -50,7 +52,7 @@ const SUB_AGENT_GROUPS: Array<{ label: string; items: NavItem[] }> = [
 
 export function PartnerShell({ profile, children }: { profile: PartnerProfile; children: React.ReactNode }) {
   const pathname = usePathname(); const router = useRouter();
-  const [mobileOpen, setMobileOpen] = useState(false); const [collapsed, setCollapsed] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const [mobileOpen, setMobileOpen] = useState(false); const { toast, showToast, clearToast } = useToast(); const [collapsed, setCollapsed] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
   const isSubAgent = profile.role === 'sub_agent';
   const groups = isSubAgent ? SUB_AGENT_GROUPS : GROUPS;
   const base = isSubAgent ? '/sub-agent' : '/agent';
@@ -63,12 +65,13 @@ export function PartnerShell({ profile, children }: { profile: PartnerProfile; c
       if (!response.ok) throw new Error('Logout could not be completed. Try again.');
       router.replace(`${base}/login`); router.refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Logout could not be completed. Try again.');
+      const m = cause instanceof Error ? cause.message : 'Logout could not be completed. Try again.';
+      setError(m); showToast(m, 'error');
     } finally { setBusy(false); }
   }
 
   const workspaceLabel = isSubAgent ? 'Sub-Agent workspace' : 'Agent workspace';
-  return <div className="min-h-screen bg-[#f5f7f5] text-slate-900">
+  return <div className="min-h-screen bg-[#f5f7f5] text-slate-900"><Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <a href="#main-content" className="focus-ring sr-only fixed left-3 top-3 z-[60] rounded-lg bg-white px-4 py-2 font-semibold text-[#1B4E2C] focus:not-sr-only">Skip to main content</a>
     {mobileOpen && <button type="button" className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden" onClick={() => setMobileOpen(false)} aria-label="Close navigation overlay" />}
     <aside aria-label={`${workspaceLabel} navigation`} className={`fixed inset-y-0 left-0 z-50 flex flex-col border-r border-white/10 bg-[#1B4E2C] text-white transition-[transform,width] duration-200 motion-reduce:transition-none ${collapsed ? 'w-[76px]' : 'w-[264px]'} ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>

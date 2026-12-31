@@ -7,6 +7,8 @@ import { StatusPill } from '@/components/StatusPill';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { crmFetch, crmQuery, type Paged } from '@/lib/crm-api';
 import { LEAD_SOURCES, type Client, type Lead, type Proposal, type Project } from '@/shared/crm-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type Form = { name: string; email: string; phone: string; company: string; country: string; address: string; source: string; status: string; notes: string };
 const EMPTY: Form = { name: '', email: '', phone: '', company: '', country: '', address: '', source: 'manual', status: 'active', notes: '' };
@@ -18,6 +20,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const inputCls = 'focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm';
 
 export function ClientsManager() {
+  const { toast, showToast, clearToast } = useToast();
   const [items, setItems] = useState<Client[]>([]);
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0);
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('');
@@ -31,7 +34,7 @@ export function ClientsManager() {
     try {
       const data = await crmFetch<Paged<Client>>(`/clients${crmQuery({ page, limit: 20, q: query, status })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Clients could not be loaded.'); }
+    } catch (cause) { const m = cause instanceof Error ? cause.message : 'Clients could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, [page, query, status]);
   useEffect(() => { const t = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(t); }, [load, query]);
@@ -44,13 +47,16 @@ export function ClientsManager() {
   }
   async function run(fn: () => Promise<unknown>, success: string, fail: string) {
     setBusy(true); setNotice('');
-    try { await fn(); setDialog(null); setNotice(success); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : fail); }
+    try { await fn(); setDialog(null); setNotice(success); showToast(success, 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : fail; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    const body = JSON.stringify({ ...form, source: form.source, status: form.status });
+    setError(''); setNotice('');
+    if (form.name.trim().length < 2) { showToast('Please enter a client name with at least 2 characters.', 'error'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.email.trim())) { showToast('Please enter a valid email address.', 'error'); return; }
+    const body = JSON.stringify({ ...form, name: form.name.trim(), email: form.email.trim(), source: form.source, status: form.status });
     if (dialog === 'edit' && selected) void run(() => crmFetch(`/clients/${selected.id}`, { method: 'PATCH', body }), 'Client updated.', 'Client could not be updated.');
     else void run(() => crmFetch('/clients', { method: 'POST', body }), 'Client created.', 'Client could not be created.');
   }
@@ -71,6 +77,7 @@ export function ClientsManager() {
   ];
 
   return <div className="space-y-4">
+    <Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold">Clients</h1><p className="text-sm text-slate-500">Clients within your authorized scope.</p></div>
       <button type="button" onClick={openCreate} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white"><Plus size={16} aria-hidden="true" />New client</button>
