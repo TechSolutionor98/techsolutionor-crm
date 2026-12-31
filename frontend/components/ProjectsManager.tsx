@@ -7,6 +7,8 @@ import { StatusPill } from '@/components/StatusPill';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { crmFetch, crmQuery, type Paged } from '@/lib/crm-api';
 import { PROJECT_STATUSES, TASK_STATUSES, type Client, type Project, type ProjectTask, type ServiceCatalogItem } from '@/shared/crm-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type Form = { name: string; clientId: string; description: string; status: string; progress: string; startDate: string; endDate: string };
 const EMPTY: Form = { name: '', clientId: '', description: '', status: 'planning', progress: '0', startDate: '', endDate: '' };
@@ -20,6 +22,7 @@ const inputCls = 'focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-sla
 function dateValue(value: string | null): string { return value ? value.slice(0, 10) : ''; }
 
 export function ProjectsManager() {
+  const { toast, showToast, clearToast } = useToast();
   const [items, setItems] = useState<Project[]>([]);
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0);
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('');
@@ -38,7 +41,7 @@ export function ProjectsManager() {
     try {
       const data = await crmFetch<Paged<Project>>(`/projects${crmQuery({ page, limit: 20, q: query, status })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Projects could not be loaded.'); }
+    } catch (cause) { const m = cause instanceof Error ? cause.message : 'Projects could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, [page, query, status]);
   useEffect(() => { const t = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(t); }, [load, query]);
@@ -58,11 +61,17 @@ export function ProjectsManager() {
   }
   async function run(fn: () => Promise<unknown>, success: string, fail: string) {
     setBusy(true); setNotice('');
-    try { await fn(); setDialog(null); setNotice(success); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : fail); }
+    try { await fn(); setDialog(null); setNotice(success); showToast(success, 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : fail; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }  async function save(event: React.FormEvent) {
     event.preventDefault();
+    setError(''); setNotice('');
+    if (form.name.trim().length < 2) { showToast('Please enter a project name with at least 2 characters.', 'error'); return; }
+    if (dialog !== 'edit' && !form.clientId) { showToast('Please select a client for this project.', 'error'); return; }
+    const progress = Number(form.progress || 0);
+    if (Number.isNaN(progress) || progress < 0 || progress > 100) { showToast('Progress must be a number between 0 and 100.', 'error'); return; }
+    if (form.startDate && form.endDate && form.endDate < form.startDate) { showToast('End date cannot be before the start date.', 'error'); return; }
     if (dialog === 'edit' && selected) void run(() => crmFetch(`/projects/${selected.id}`, { method: 'PATCH', body: JSON.stringify(projectPayload()) }), 'Project updated.', 'Project could not be updated.');
     else void run(() => crmFetch('/projects', { method: 'POST', body: JSON.stringify({ ...projectPayload(), clientId: form.clientId }) }), 'Project created.', 'Project could not be created.');
   }
@@ -94,6 +103,7 @@ export function ProjectsManager() {
   ];
 
   return <div className="space-y-4">
+    <Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold">Projects</h1><p className="text-sm text-slate-500">Client projects, milestones and tasks.</p></div>
       <button type="button" onClick={openCreate} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white"><Plus size={16} aria-hidden="true" />New project</button>

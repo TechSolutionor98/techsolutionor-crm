@@ -7,6 +7,8 @@ import { StatusPill } from '@/components/StatusPill';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { crmFetch, crmQuery, type Paged } from '@/lib/crm-api';
 import { LEAD_SOURCES, LEAD_STATUSES, PIPELINE_STAGE_LABELS, type Lead } from '@/shared/crm-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type Assignee = { id: string; name: string; email: string; role: string; parentAgentId: string | null; status: string };
 type Form = { name: string; email: string; phone: string; company: string; country: string; source: string; estimatedValue: string; currency: string; notes: string };
@@ -18,6 +20,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const inputCls = 'focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm';
 
 export function LeadsManager() {
+  const { toast, showToast, clearToast } = useToast();
   const [items, setItems] = useState<Lead[]>([]);
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0);
   const [query, setQuery] = useState(''); const [status, setStatus] = useState(''); const [source, setSource] = useState('');
@@ -35,7 +38,7 @@ export function LeadsManager() {
     try {
       const data = await crmFetch<Paged<Lead>>(`/leads${crmQuery({ page, limit: 20, q: query, status, source })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Leads could not be loaded.'); }
+    } catch (cause) { const m = cause instanceof Error ? cause.message : 'Leads could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, [page, query, status, source]);
   useEffect(() => { const t = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(t); }, [load, query]);
@@ -51,12 +54,17 @@ export function LeadsManager() {
 
   async function run(fn: () => Promise<unknown>, success: string, fail: string) {
     setBusy(true); setNotice('');
-    try { await fn(); setDialog(null); setNotice(success); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : fail); }
+    try { await fn(); setDialog(null); setNotice(success); showToast(success, 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : fail; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    setError(''); setNotice('');
+    if (form.name.trim().length < 2) { showToast('Please enter a lead name with at least 2 characters.', 'error'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.email.trim())) { showToast('Please enter a valid email address.', 'error'); return; }
+    if (Number.isNaN(Number(form.estimatedValue || 0))) { showToast('Estimated value must be a number.', 'error'); return; }
+    if (form.currency.trim().length !== 3) { showToast('Currency must be a 3-letter code, for example USD.', 'error'); return; }
     if (dialog === 'edit' && selected) void run(() => crmFetch(`/leads/${selected.id}`, { method: 'PATCH', body: JSON.stringify(payload()) }), 'Lead updated.', 'Lead could not be updated.');
     else void run(() => crmFetch('/leads', { method: 'POST', body: JSON.stringify(payload()) }), 'Lead created.', 'Lead could not be created.');
   }
@@ -94,6 +102,7 @@ export function LeadsManager() {
   ];
 
   return <div className="space-y-4">
+    <Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold">Leads</h1><p className="text-sm text-slate-500">Pipeline leads within your authorized scope.</p></div>
       <button type="button" onClick={openCreate} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white"><Plus size={16} aria-hidden="true" />New lead</button>

@@ -8,13 +8,15 @@ import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { partnerFetch, partnerQuery } from '@/lib/partner-api';
 import { PERMISSION_ACTIONS, PERMISSION_RESOURCES, RESOURCE_LABELS, hasPermission, type PermissionMatrix, type PermissionResource } from '@/lib/rbac-contracts';
 import type { PartnerSubAgent } from '../../shared/partner.js';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type Payload = { items: PartnerSubAgent[]; page: number; pages: number; total: number };
 type Detail = { item: PartnerSubAgent; permissions: PermissionMatrix; recentActivity: Array<{ id: string; action: string; createdAt: string | null }> };
 const MANAGEABLE_RESOURCES: PermissionResource[] = ['dashboard', 'applications', 'sub_agents', 'network', 'activity', 'settings', 'invitations'];
 
 export function SubAgentManager({ agentPermissions }: { agentPermissions: PermissionMatrix }) {
-  const [items, setItems] = useState<PartnerSubAgent[]>([]); const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0); const [query, setQuery] = useState(''); const [status, setStatus] = useState(''); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
+  const [items, setItems] = useState<PartnerSubAgent[]>([]); const [page, setPage] = useState(1); const { toast, showToast, clearToast } = useToast(); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0); const [query, setQuery] = useState(''); const [status, setStatus] = useState(''); const [loading, setLoading] = useState(true); const [error, setError] = useState('');
   const [notice, setNotice] = useState(''); const [dialog, setDialog] = useState<'create' | 'edit' | 'permissions' | 'invite' | null>(null); const [selected, setSelected] = useState<PartnerSubAgent | null>(null); const [detail, setDetail] = useState<Detail | null>(null);
   const [form, setForm] = useState({ name: '', email: '', applicantType: 'individual', partnershipCategory: 'agency-referral' }); const [statusForm, setStatusForm] = useState({ status: 'suspended', reason: '' }); const [perm, setPerm] = useState<Record<string, Record<string, boolean>>>({}); const [busy, setBusy] = useState(false);
 
@@ -28,37 +30,39 @@ export function SubAgentManager({ agentPermissions }: { agentPermissions: Permis
     try {
       const data = await partnerFetch<Payload>(`/sub-agents${partnerQuery({ page, limit: 20, q: query, status })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Sub-Agents could not be loaded.'); }
+    } catch (cause) { const m = cause instanceof Error ? cause.message : 'Sub-Agents could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, [page, query, status]);
   useEffect(() => { const timer = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(timer); }, [load, query]);
 
   async function openDetail(item: PartnerSubAgent) {
-    setSelected(item); setNotice('');
-    try { const data = await partnerFetch<Detail>(`/sub-agents/${item.id}`); setDetail(data); setPerm(data.permissions as unknown as Record<string, Record<string, boolean>>); } catch (cause) { setError(cause instanceof Error ? cause.message : 'Sub-Agent details could not be loaded.'); }
+    setSelected(item); setNotice(''); 
+    try { const data = await partnerFetch<Detail>(`/sub-agents/${item.id}`); setDetail(data); setPerm(data.permissions as unknown as Record<string, Record<string, boolean>>); } catch (cause) { const m = cause instanceof Error ? cause.message : 'Sub-Agent details could not be loaded.'; setError(m); showToast(m, 'error'); }
   }
   async function create(event: React.FormEvent) {
-    event.preventDefault(); setBusy(true); setNotice('');
-    try { await partnerFetch('/sub-agents', { method: 'POST', body: JSON.stringify(form) }); setDialog(null); setForm({ name: '', email: '', applicantType: 'individual', partnershipCategory: 'agency-referral' }); setNotice('Sub-Agent created as pending activation. No invitation was sent.'); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Sub-Agent could not be created.'); }
+    event.preventDefault(); setBusy(true); setNotice(''); setError('');
+    if (form.name.trim().length < 2) { const m = 'Name must be at least 2 characters.'; setError(m); showToast(m, 'error'); setBusy(false); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(form.email.trim())) { const m = 'Please enter a valid email address.'; setError(m); showToast(m, 'error'); setBusy(false); return; }
+    try { await partnerFetch('/sub-agents', { method: 'POST', body: JSON.stringify(form) }); setDialog(null); setForm({ name: '', email: '', applicantType: 'individual', partnershipCategory: 'agency-referral' }); setNotice('Sub-Agent created as pending activation. No invitation was sent.'); showToast('Sub-Agent created as pending activation. No invitation was sent.', 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : 'Sub-Agent could not be created.'; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function updateStatus(event: React.FormEvent) {
-    event.preventDefault(); if (!selected) return; setBusy(true); setNotice('');
-    try { await partnerFetch(`/sub-agents/${selected.id}`, { method: 'PATCH', body: JSON.stringify(statusForm) }); setDialog(null); setNotice('Sub-Agent updated.'); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Sub-Agent could not be updated.'); }
+    event.preventDefault(); if (!selected) return; setBusy(true); setNotice(''); 
+    try { await partnerFetch(`/sub-agents/${selected.id}`, { method: 'PATCH', body: JSON.stringify(statusForm) }); setDialog(null); setNotice('Sub-Agent updated.'); showToast('Sub-Agent updated.', 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : 'Sub-Agent could not be updated.'; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function savePermissions(event: React.FormEvent) {
-    event.preventDefault(); if (!selected) return; setBusy(true); setNotice('');
-    try { await partnerFetch(`/sub-agents/${selected.id}/permissions`, { method: 'POST', body: JSON.stringify({ permissions: perm }) }); setDialog(null); setNotice('Permissions updated.'); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Permissions could not be updated.'); }
+    event.preventDefault(); if (!selected) return; setBusy(true); setNotice(''); 
+    try { await partnerFetch(`/sub-agents/${selected.id}/permissions`, { method: 'POST', body: JSON.stringify({ permissions: perm }) }); setDialog(null); setNotice('Permissions updated.'); showToast('Permissions updated.', 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : 'Permissions could not be updated.'; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function invite(event: React.FormEvent) {
-    event.preventDefault(); if (!selected) return; setBusy(true); setNotice('');
-    try { await partnerFetch('/invitations', { method: 'POST', body: JSON.stringify({ accountId: selected.id }) }); setDialog(null); setNotice('Invitation recorded. No email is sent in development.'); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Invitation could not be recorded.'); }
+    event.preventDefault(); if (!selected) return; setBusy(true); setNotice(''); 
+    try { await partnerFetch('/invitations', { method: 'POST', body: JSON.stringify({ accountId: selected.id }) }); setDialog(null); setNotice('Invitation recorded. No email is sent in development.'); showToast('Invitation recorded. No email is sent in development.', 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : 'Invitation could not be recorded.'; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
 
@@ -69,7 +73,7 @@ export function SubAgentManager({ agentPermissions }: { agentPermissions: Permis
     { key: 'actions', label: 'Actions', render: (item) => <div className="flex flex-wrap gap-2">{canEdit && <button type="button" onClick={() => { setSelected(item); setStatusForm({ status: 'suspended', reason: '' }); setDialog('edit'); }} className="focus-ring rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold hover:bg-slate-50">Manage</button>}{canManage && <button type="button" onClick={() => void openDetail(item).then(() => setDialog('permissions'))} className="focus-ring rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold hover:bg-slate-50">Permissions</button>}{canInvite && item.status === 'pending_activation' && <button type="button" onClick={() => { setSelected(item); setDialog('invite'); }} className="focus-ring inline-flex items-center gap-1 rounded-lg border border-emerald-200 px-2 py-1 text-xs font-semibold text-[#1B4E2C] hover:bg-emerald-50"><MailCheck size={13} aria-hidden="true" />Invite</button>}</div> },
   ];
 
-  return <div className="space-y-5">
+  return <div className="space-y-5"><Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm font-medium text-[#1B4E2C]">Partnership</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">Sub-Agents</h1><p className="mt-1 text-sm text-slate-600">Your assigned Sub-Agent network.</p></div>{canCreate && <button type="button" onClick={() => setDialog('create')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white hover:bg-[#153f24]"><Plus size={16} aria-hidden="true" />Create Sub-Agent</button>}</div>
     {notice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">{notice}</p>}
     <label className="block max-w-xs text-sm font-medium text-slate-700">Status<select value={status} onChange={(event) => { setPage(1); setStatus(event.target.value); }} className="focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3"><option value="">All statuses</option><option value="pending_activation">Pending activation</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="disabled">Disabled</option></select></label>

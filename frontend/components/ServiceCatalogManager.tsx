@@ -7,6 +7,8 @@ import { StatusPill } from '@/components/StatusPill';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { crmFetch, crmQuery, type Paged } from '@/lib/crm-api';
 import type { ServiceCatalogItem } from '@/shared/crm-contracts';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 type Form = { name: string; description: string; category: string; pricingModel: string; price: string; currency: string; status: string };
 const EMPTY: Form = { name: '', description: '', category: 'General', pricingModel: 'fixed', price: '0', currency: 'USD', status: 'active' };
@@ -17,6 +19,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const inputCls = 'focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm';
 
 export function ServiceCatalogManager() {
+  const { toast, showToast, clearToast } = useToast();
   const [items, setItems] = useState<ServiceCatalogItem[]>([]);
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0);
   const [query, setQuery] = useState(''); const [status, setStatus] = useState('');
@@ -29,7 +32,7 @@ export function ServiceCatalogManager() {
     try {
       const data = await crmFetch<Paged<ServiceCatalogItem>>(`/services${crmQuery({ page, limit: 20, q: query, status })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Services could not be loaded.'); }
+    } catch (cause) { const m = cause instanceof Error ? cause.message : 'Services could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, [page, query, status]);
   useEffect(() => { const t = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(t); }, [load, query]);
@@ -38,12 +41,18 @@ export function ServiceCatalogManager() {
   function openEdit(service: ServiceCatalogItem) { setSelected(service); setForm({ name: service.name, description: service.description, category: service.category, pricingModel: service.pricingModel, price: String(service.price), currency: service.currency, status: service.status }); setDialog('edit'); }
   async function run(fn: () => Promise<unknown>, success: string, fail: string) {
     setBusy(true); setNotice('');
-    try { await fn(); setDialog(null); setNotice(success); await load(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : fail); }
+    try { await fn(); setDialog(null); setNotice(success); showToast(success, 'success'); await load(); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : fail; setError(m); showToast(m, 'error'); }
     finally { setBusy(false); }
   }
   async function save(event: React.FormEvent) {
     event.preventDefault();
+    setError(''); setNotice('');
+    if (form.name.trim().length < 2) { showToast('Please enter a service name with at least 2 characters.', 'error'); return; }
+    if (form.category.trim().length < 2) { showToast('Please enter a category for this service.', 'error'); return; }
+    const price = Number(form.price || 0);
+    if (Number.isNaN(price) || price < 0) { showToast('Price must be a number that is zero or higher.', 'error'); return; }
+    if (form.currency.trim().length !== 3) { showToast('Currency must be a 3-letter code, for example USD.', 'error'); return; }
     const body = JSON.stringify({ name: form.name, description: form.description, category: form.category, pricingModel: form.pricingModel, price: Number(form.price || 0), currency: form.currency.toUpperCase(), status: form.status });
     if (dialog === 'edit' && selected) void run(() => crmFetch(`/services/${selected.id}`, { method: 'PATCH', body }), 'Service updated.', 'Service could not be updated.');
     else void run(() => crmFetch('/services', { method: 'POST', body }), 'Service created.', 'Service could not be created.');
@@ -68,6 +77,7 @@ export function ServiceCatalogManager() {
   ];
 
   return <div className="space-y-4">
+    <Toast message={toast?.message} type={toast?.type} onClose={clearToast} />
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold">Service catalog</h1><p className="text-sm text-slate-500">Central services available across the CRM.</p></div>
       <button type="button" onClick={openCreate} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white"><Plus size={16} aria-hidden="true" />New service</button>

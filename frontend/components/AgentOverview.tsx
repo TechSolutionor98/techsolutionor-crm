@@ -5,23 +5,25 @@ import { useCallback, useEffect, useState } from 'react';
 import { Activity, Clock3, FileText, RefreshCw, Users } from 'lucide-react';
 import type { PartnerOverview } from '../../shared/partner.js';
 import { partnerFetch } from '@/lib/partner-api';
+import Toast from './Toast';
+import { useToast } from '@/lib/use-toast';
 
 const number = new Intl.NumberFormat();
 const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
 export function AgentOverview() {
   const [data, setData] = useState<PartnerOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true); const { toast, showToast, clearToast } = useToast();
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try { setData(await partnerFetch<PartnerOverview>('/overview')); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Dashboard data could not be loaded.'); }
+    catch (cause) { const m = cause instanceof Error ? cause.message : 'Dashboard data could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  if (loading && !data) return <div className="space-y-6" aria-busy="true" aria-label="Loading dashboard"><div className="h-9 w-72 animate-pulse rounded bg-slate-200" /><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />)}</div><div className="h-80 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" /></div>;
+  if (loading && !data) return <div className="space-y-6" aria-busy="true" aria-label="Loading dashboard"><Toast message={toast?.message} type={toast?.type} onClose={clearToast} /><div className="h-9 w-72 animate-pulse rounded bg-slate-200" /><div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{Array.from({ length: 4 }, (_, index) => <div key={index} className="h-28 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" />)}</div><div className="h-80 animate-pulse rounded-xl bg-white ring-1 ring-slate-200" /></div>;
   if (error && !data) return <section className="rounded-xl border border-rose-200 bg-rose-50 p-6" role="alert"><h1 className="text-lg font-semibold text-rose-950">Dashboard unavailable</h1><p className="mt-1 text-sm text-rose-800">{error}</p><button type="button" onClick={() => void load()} className="focus-ring mt-4 inline-flex items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 py-2 text-sm font-semibold text-white hover:bg-[#153f24]"><RefreshCw size={15} aria-hidden="true" />Retry</button></section>;
   if (!data) return null;
   const m = data.metrics;
