@@ -20,23 +20,72 @@ export function checkInvitationRateLimit(key: string, limit: number, windowMs: n
   return { allowed: true, retryAfter: 0 };
 }
 
-export function listInvitations(db: Db, params: Record<string, string>) {
+// Read-only lifecycle classifications: expiry does not require a database write.
+export async function listInvitations(db: Db, params: Record<string, string>) {
   const page = Math.max(1, Math.min(10000, Number.parseInt(params.page || '1', 10) || 1));
   const limit = Math.max(1, Math.min(100, Number.parseInt(params.limit || '20', 10) || 20));
-  const skip = (page - 1) * limit;
-  const status = params.status;
-  const query: Record<string, unknown> = status && ['pending', 'activated', 'revoked', 'expired'].includes(status) ? { status } : {};
+  const now = new Date();
   const collection = db.collection('activation_invitations');
-  return Promise.all([
+  const accountsCollection = db.collection('partner_accounts');
+  const statuses: Record<string, Record<string, unknown>> = {
+    pending: { status: 'pending', expiresAt: { $gt: now } },
+    used: { status: { $in: ['used', 'activated'] } },
+    activated: { status: 'activated' },
+    revoked: { status: 'revoked' },
+    expired: { $or: [{ status: 'expired' }, { status: 'pending', expiresAt: { $lte: now } }] },
+  };
+  const query: Record<string, unknown> = {};
+  const status = params.status;
+  if (status && Object.prototype.hasOwnProperty.call(statuses, status)) Object.assign(query, statuses[status]);
+  const delivery = params.delivery;
+  if (delivery === 'sent' || delivery === 'failed') query.deliveryStatus = delivery;
+  if (delivery === 'not_sent') query.deliveryStatus = { $in: ['not_sent', 'not_sent_development_transport'] };
+  const from = params.from && /^\d{4}-\d{2}-\d{2}$/.test(params.from) ? new Date(params.from + 'T00:00:00.000Z') : null;
+  const to = params.to && /^\d{4}-\d{2}-\d{2}$/.test(params.to) ? new Date(params.to + 'T23:59:59.999Z') : null;
+  if ((from && Number.isFinite(from.getTime())) || (to && Number.isFinite(to.getTime()))) {
+    query.createdAt = { ...(from && Number.isFinite(from.getTime()) ? { $gte: from } : {}), ...(to && Number.isFinite(to.getTime()) ? { $lte: to } : {}) };
+  }
+  const search = params.q?.trim().slice(0, 100) || '';
+  const role = params.role;
+  const accountQuery: Record<string, unknown> = {};
+  if (role === 'agent' || role === 'sub_agent') accountQuery.role = role;
+  if (search) {
+    const regex = new RegExp(escapeRegex(search), 'i');
+    accountQuery.$or = [{ name: regex }, { email: regex }, { accountReference: regex }];
+  }
+  if (Object.keys(accountQuery).length) {
+    const matching = await accountsCollection.find(accountQuery as never, { projection: { _id: 1 } }).toArray();
+    const ids = matching.map(account => account._id);
+    query.accountId = { $in: [...ids, ...ids.map(id => id.toString())] };
+  }
+  const direction = params.direction === 'asc' ? 1 : -1;
+  const sortField = params.sort === 'expiresAt' ? 'expiresAt' : 'createdAt';
+  const statistics = params.stats === '1' ? Promise.all([
+    collection.countDocuments({}),
+    collection.countDocuments(statuses.pending as never),
+    collection.countDocuments(statuses.used as never),
+    collection.countDocuments(statuses.expired as never),
+    collection.countDocuments(statuses.revoked as never),
+    collection.countDocuments({ deliveryStatus: 'failed' }),
+  ]).then(([total, pending, used, expired, revoked, failed]) => ({ total, pending, used, expired, revoked, failed })) : Promise.resolve(undefined);
+  const [total, docs, stats] = await Promise.all([
     collection.countDocuments(query as never),
-    collection.find(query as never).sort({ createdAt: -1 }).skip(skip).limit(limit).toArray(),
-  ]).then(async ([total, docs]) => {
-    const accountIds = docs.map((item) => item.accountId).filter(Boolean);
-    const accounts = accountIds.length ? await db.collection('partner_accounts').find({ _id: { $in: accountIds } } as never, { projection: { name: 1, email: 1, accountReference: 1, status: 1 } } as never).toArray() : [];
-    const map = new Map(accounts.map((account) => [account._id.toString(), account]));
-    const items = docs.map(({ tokenHash: _tokenHash, ...item }) => ({ ...item, id: item._id.toString(), account: map.get(item.accountId?.toString()) || null }));
-    return { items, page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) };
+    collection.find(query as never).sort({ [sortField]: direction, _id: direction }).skip((page - 1) * limit).limit(limit).toArray(),
+    statistics,
+  ]);
+  const accountIds = docs.flatMap(item => {
+    const id = String(item.accountId || '');
+    return item.accountId ? [item.accountId, ...(/^[a-f\d]{24}$/i.test(id) && typeof item.accountId === 'string' ? [new ObjectId(id)] : [])] : [];
   });
+  const accounts = accountIds.length ? await accountsCollection.find({ _id: { $in: accountIds } } as never, { projection: { name: 1, email: 1, accountReference: 1, status: 1, role: 1 } }).toArray() : [];
+  const map = new Map(accounts.map(account => [account._id.toString(), account]));
+  const items = docs.map(({ tokenHash: _tokenHash, ...item }) => ({
+    ...item,
+    id: item._id.toString(),
+    effectiveStatus: item.status === 'activated' ? 'used' : item.status === 'pending' && new Date(item.expiresAt).getTime() <= now.getTime() ? 'expired' : item.status,
+    account: map.get(String(item.accountId || '')) || null,
+  }));
+  return { items, page, limit, total, pages: Math.max(1, Math.ceil(total / limit)), ...(stats ? { stats } : {}) };
 }
 
 export async function initiateInvitation(db: Db, body: Record<string, unknown>, actorId: string) {
