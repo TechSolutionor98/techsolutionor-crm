@@ -12,20 +12,20 @@ const wireKey = createHmac('sha256', key).update('partnership-wire-v1').digest()
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-type CatId = 'agency-referral' | 'white-label' | 'technology-cloud' | 'regional-reseller';
+type CatId = 'agents-and-companies' | 'software-builders' | 'product-api-integration' | 'agency-partnerships';
 type ApplicantType = 'individual' | 'company';
 
 const CATEGORY_FIELDS: Record<CatId, string[]> = {
-  'agency-referral': ['businessDevelopmentExperience', 'existingClientNetwork', 'targetIndustries', 'targetMarkets', 'servicesOfInterest', 'expectedReferralOpportunities', 'additionalInformation'],
-  'white-label': ['servicesRequired', 'existingClientBase', 'currentDevelopmentCapabilities', 'preferredCollaborationModel', 'typicalProjectRequirements', 'expectedProjectOpportunities', 'additionalRequirements'],
-  'technology-cloud': ['technicalExpertise', 'technologyStack', 'existingPlatforms', 'integrationRequirements', 'cloudExperience', 'preferredTechnicalCollaboration', 'additionalTechnicalInformation'],
-  'regional-reseller': ['targetRegion', 'salesDistributionExperience', 'targetIndustries', 'existingBusinessNetwork', 'servicesOfInterest', 'regionalBusinessOpportunities', 'additionalDistributionRequirements'],
+  'agents-and-companies': ['businessDevelopmentExperience', 'existingClientNetwork', 'targetIndustries', 'targetMarkets', 'servicesOfInterest', 'expectedReferralOpportunities', 'additionalInformation'],
+  'software-builders': ['technicalExpertise', 'technologyStack', 'developmentTeamSize', 'existingProducts', 'collaborationAreas', 'preferredEngineeringModel', 'additionalEngineeringInformation'],
+  'product-api-integration': ['productOrPlatform', 'technicalExpertise', 'technologyStack', 'existingPlatforms', 'integrationRequirements', 'apiDocumentationUrl', 'preferredTechnicalCollaboration', 'additionalTechnicalInformation'],
+  'agency-partnerships': ['servicesRequired', 'existingClientBase', 'currentDevelopmentCapabilities', 'preferredCollaborationModel', 'typicalProjectRequirements', 'expectedProjectOpportunities', 'additionalRequirements'],
 };
 const CATEGORY_MODEL: Record<CatId, string> = {
-  'agency-referral': 'Agency & Referral Partner',
-  'white-label': 'White-Label Co-Engineering',
-  'technology-cloud': 'Technology & Cloud Integration',
-  'regional-reseller': 'Regional Reseller & Channel Partner',
+  'agents-and-companies': 'Agents & Companies',
+  'software-builders': 'Software Builders',
+  'product-api-integration': 'Product & API Integration Partners',
+  'agency-partnerships': 'Agency Partnerships',
 };
 
 function freshNonce(): string {
@@ -45,7 +45,7 @@ function buildPayload(overrides: {
   replay?: boolean;
 } = {}): { payload: Record<string, any>; timestamp: string; nonce: string; signature: string; raw: Buffer } {
   const applicantType = overrides.applicantType ?? 'company';
-  const categoryId = overrides.categoryId ?? 'technology-cloud';
+  const categoryId = overrides.categoryId ?? 'product-api-integration';
   const sourceApplicationId = overrides.sourceApplicationId ?? randomBytes(12).toString('hex');
   const applicationReference = 'TSW-' + sourceApplicationId.toUpperCase();
   const submittedAt = new Date().toISOString();
@@ -269,8 +269,8 @@ describe('Website-to-CRM integration (mock DB, isolated)', () => {
       sourceApplicationId,
       applicationReference: 'TSW-' + sourceApplicationId.toUpperCase(),
       applicantType: 'company',
-      categoryId: 'agency-referral',
-      partnerModel: 'Agency & Referral Partner',
+      categoryId: 'agents-and-companies',
+      partnerModel: 'Agents & Companies',
       fullName: 'Website Applicant',
       email: 'website.applicant@example.test',
       phone: '+92 300 0000000',
