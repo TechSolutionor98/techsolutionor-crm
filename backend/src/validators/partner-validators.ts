@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PARTNERSHIP_CATEGORIES } from '../../../shared/index.js';
+import { COMPENSATION_MODELS, PARTNERSHIP_CATEGORIES } from '../../../shared/index.js';
 
 const categoryIds = PARTNERSHIP_CATEGORIES.map((category) => category.id) as [string, ...string[]];
 
@@ -8,6 +8,8 @@ export const partnerSubAgentCreateSchema = z.object({
   email: z.string().trim().email().max(254).toLowerCase(),
   applicantType: z.enum(['individual', 'company']),
   partnershipCategory: z.enum(categoryIds),
+  compensationModel: z.enum(COMPENSATION_MODELS).optional(),
+  commissionPercent: z.number().min(0).max(100).optional(),
 }).strict();
 
 export const partnerProfileUpdateSchema = z.object({

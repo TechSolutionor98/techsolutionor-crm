@@ -10,18 +10,27 @@ export const crmRouter = Router();
 crmRouter.use(requireAuthenticated);
 
 crmRouter.get('/overview', requirePermission('dashboard', 'view'), partnerDataScope, crm.getOverview);
+crmRouter.get('/today', requirePermission('dashboard', 'view'), partnerDataScope, crm.getToday);
 crmRouter.get('/assignees', requirePermission('leads', 'view'), partnerDataScope, crm.getAssignees);
 
 // Leads (Phase 09)
 crmRouter.get('/leads', requirePermission('leads', 'view'), partnerDataScope, crm.getLeads);
 crmRouter.post('/leads', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postLead);
+crmRouter.post('/leads/import', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postLeadImport);
 crmRouter.get('/leads/:id', requirePermission('leads', 'view'), partnerDataScope, crm.getLeadById);
 crmRouter.patch('/leads/:id', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.patchLead);
 crmRouter.post('/leads/:id/assign', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadAssign);
 crmRouter.post('/leads/:id/stage', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadStage);
+crmRouter.patch('/leads/:id/stage', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadStage);
 crmRouter.post('/leads/:id/follow-up', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadFollowUp);
 crmRouter.post('/leads/:id/convert', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadConvert);
 crmRouter.delete('/leads/:id', requirePermission('leads', 'delete'), partnerDataScope, csrfProtection, crm.deleteLeadById);
+
+// Soft leads (Phase 1): lightweight captures, same scoping/permissions as leads.
+crmRouter.get('/soft-leads', requirePermission('leads', 'view'), partnerDataScope, crm.getSoftLeads);
+crmRouter.post('/soft-leads', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postSoftLead);
+crmRouter.post('/soft-leads/:id/convert', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postSoftLeadConvert);
+crmRouter.delete('/soft-leads/:id', requirePermission('leads', 'delete'), partnerDataScope, csrfProtection, crm.deleteSoftLeadById);
 
 // Clients (Phase 09)
 crmRouter.get('/clients', requirePermission('clients', 'view'), partnerDataScope, crm.getClients);

@@ -17,6 +17,7 @@ import { HttpError } from '../utils/http.js';
 import { getPartnerAccountPermissions, getEffectivePartnerPermissions } from './permission-service.js';
 import { canTransitionAccountStatus, requiresStatusReason, ACCOUNT_STATUSES } from './account-policy.js';
 import { createPartnerAccount } from './account-management-service.js';
+import { compensationOf, ensureReferralCode } from './referral-service.js';
 import { initiateInvitation } from './invitation-service.js';
 import { escapeRegex, mapApplication, normalizeApplicationStatus } from './application-mapping.js';
 
@@ -52,11 +53,16 @@ function subAgentView(doc: Doc): PartnerSubAgent {
     name: doc.name || '',
     email: doc.email || '',
     status: doc.status,
+    referralCode: typeof doc.referralCode === 'string' ? doc.referralCode : null,
+    ...compensationOf(doc),
     createdAt: iso(doc.createdAt),
   };
 }
 export async function getPartnerProfile(db: Db, actor: AuthUser): Promise<PartnerProfile> {
   const account = await loadAccount(db, actor.kind === 'partner' ? actor.accountId : actor.id);
+  // Backfill-on-read: legacy accounts get a referral code (and compensation
+  // defaults) the first time they load their profile.
+  const referralCode = await ensureReferralCode(db, account);
   const permissions = await getEffectivePartnerPermissions(db, account.role, account);
   const parent = await loadParent(db, account.parentAgentId);
   return {
@@ -66,6 +72,8 @@ export async function getPartnerProfile(db: Db, actor: AuthUser): Promise<Partne
     role: account.role,
     status: account.status,
     accountReference: account.accountReference,
+    referralCode,
+    ...compensationOf(account),
     parentAgent: parent,
     permissions,
   };
@@ -171,7 +179,7 @@ export async function getOwnedSubAgent(db: Db, agent: AuthUser, subId: string): 
     recentActivity: activity.map((e) => ({ id: String(e._id), action: String(e.action || 'activity'), createdAt: iso(e.createdAt) })),
   };
 }
-export async function createOwnedSubAgent(db: Db, agent: AuthUser, body: { name: string; email: string; applicantType: string; partnershipCategory: string }) {
+export async function createOwnedSubAgent(db: Db, agent: AuthUser, body: { name: string; email: string; applicantType: string; partnershipCategory: string; compensationModel?: string; commissionPercent?: number }) {
   if (agent.kind !== 'partner' || agent.role !== 'agent') throw new HttpError(403, 'FORBIDDEN', 'Only Agents can create Sub-Agents.');
   return createPartnerAccount(db, { ...body, role: 'sub_agent', parentAgentId: agent.accountId }, agent.accountId);
 }

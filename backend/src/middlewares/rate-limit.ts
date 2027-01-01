@@ -23,3 +23,20 @@ export const authRateLimit = rateLimit({
 export function resetAuthRateLimit() {
   authStore.resetAll();
 }
+// Public referral intake is unauthenticated, so it gets a much tighter
+// per-IP budget than the general limiter.
+const publicStore = new MemoryStore();
+
+export const publicRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  store: publicStore,
+  message: { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many submissions. Try again later.' } },
+});
+
+// Reset the shared public rate-limit store for test isolation (not used in production).
+export function resetPublicRateLimit() {
+  publicStore.resetAll();
+}

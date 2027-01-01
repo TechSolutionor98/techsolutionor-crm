@@ -1,3 +1,3 @@
-﻿import { SubAgentOverview } from '@/components/SubAgentOverview';
+import { PartnerDashboard } from '@/components/PartnerDashboard';
 
-export default function SubAgentDashboardPage() { return <SubAgentOverview />; }
+export default function SubAgentDashboardPage() { return <PartnerDashboard base="/sub-agent" roleLabel="Sub-Agent" />; }

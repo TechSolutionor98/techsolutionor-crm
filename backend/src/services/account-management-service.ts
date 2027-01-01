@@ -7,6 +7,7 @@ import { normalizeApplicationStatus, mapApplication } from './application-mappin
 import { normalizeEmail } from '../utils/password.js';
 import { HttpError } from '../utils/http.js';
 import { randomBytes } from 'node:crypto';
+import { compensationOf, generateUniqueReferralCode, parseCompensationInput } from './referral-service.js';
 
 // Fields that must never leave the backend in an account/admin document,
 // however deeply nested. Stripping is recursive over plain objects/arrays;
@@ -77,7 +78,7 @@ export function listPartnerAccounts(db: Db, params: Record<string, string>) {
     const applicationIds = docs.map((item) => item.applicationId).filter(Boolean);
     const applications = applicationIds.length ? await db.collection('partner_applications').find({ _id: { $in: applicationIds } } as never, { projection: { applicationReference: 1, reference: 1 } } as never).toArray() : [];
     const appMap = new Map(applications.map((app) => [app._id.toString(), app.applicationReference || app.reference || app._id.toString().slice(-8).toUpperCase()]));
-    return { items: docs.map((item) => ({ ...stripSensitiveFields(item), id: item._id.toString(), parentAgent: item.parentAgentId ? parentMap.get(item.parentAgentId.toString()) || null : null, applicationReference: item.applicationId ? appMap.get(item.applicationId.toString()) || '' : '' })), page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) };
+    return { items: docs.map((item) => ({ ...stripSensitiveFields(item), id: item._id.toString(), referralCode: typeof item.referralCode === 'string' ? item.referralCode : null, ...compensationOf(item as Record<string, unknown>), parentAgent: item.parentAgentId ? parentMap.get(item.parentAgentId.toString()) || null : null, applicationReference: item.applicationId ? appMap.get(item.applicationId.toString()) || '' : '' })), page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) };
   });
 }
 
@@ -93,7 +94,7 @@ export async function getAccountDetail(db: Db, id: string) {
     account.applicationId ? db.collection('partner_applications').findOne({ _id: account.applicationId } as never, { projection: { applicationReference: 1, reference: 1, status: 1 } } as never) : null,
   ]);
   return {
-    item: { ...stripSensitiveFields(account), id, parentAgent: parent ? { id: parent._id.toString(), name: parent.name, reference: parent.accountReference, status: parent.status } : null, subAgents: children.map((child) => ({ id: child._id.toString(), name: child.name, reference: child.accountReference, status: child.status })), application: application ? { id: application._id.toString(), reference: application.applicationReference || application.reference || application._id.toString().slice(-8).toUpperCase(), status: application.status } : null },
+    item: { ...stripSensitiveFields(account), id, referralCode: typeof account.referralCode === 'string' ? account.referralCode : null, ...compensationOf(account as Record<string, unknown>), parentAgent: parent ? { id: parent._id.toString(), name: parent.name, reference: parent.accountReference, status: parent.status } : null, subAgents: children.map((child) => ({ id: child._id.toString(), name: child.name, reference: child.accountReference, status: child.status })), application: application ? { id: application._id.toString(), reference: application.applicationReference || application.reference || application._id.toString().slice(-8).toUpperCase(), status: application.status } : null },
     notes: notes.map((note) => ({ id: String(note._id), text: note.text, createdAt: note.createdAt, actorName: note.actorName })),
     activity: activity.map((event) => ({ id: String(event._id), action: event.action, createdAt: event.createdAt, details: event.details })),
   };
@@ -133,13 +134,15 @@ export async function createPartnerAccount(db: Db, body: Record<string, unknown>
     // New direct accounts must use one of the four current categories.
     throw new HttpError(400, 'VALIDATION_ERROR', 'Choose a supported partnership category.');
   }
+  const compensation = { compensationModel: 'revenue_share' as const, commissionPercent: 50, ...parseCompensationInput(body) };
   await assertEmailAvailable(db, email);
   if (role === 'sub_agent') {
     const parent = await accounts.findOne({ _id: parentAgentId!, role: 'agent', status: 'active' } as never);
     if (!parent) throw new HttpError(400, 'VALIDATION_ERROR', 'The selected parent must be an active Agent.');
   }
   const now = new Date();
-  const account = { accountReference: `TS-${randomBytes(5).toString('hex').toUpperCase()}`, name, email, normalizedEmail: email, applicantType, partnershipCategory: category, role, status: 'pending_activation', ...(applicationId && applicationId !== 'invalid' ? { applicationId } : {}), ...(parentAgentId ? { parentAgentId } : {}), companyName: application?.companyName || '', createdAt: now, updatedAt: now, createdBy: actorId, statusHistory: [{ from: null, to: 'pending_activation', actorId, createdAt: now }], demoRecord: false };
+  const referralCode = await generateUniqueReferralCode(db, name);
+  const account = { accountReference: `TS-${randomBytes(5).toString('hex').toUpperCase()}`, name, email, normalizedEmail: email, applicantType, partnershipCategory: category, role, status: 'pending_activation', referralCode, ...compensation, ...(applicationId && applicationId !== 'invalid' ? { applicationId } : {}), ...(parentAgentId ? { parentAgentId } : {}), companyName: application?.companyName || '', createdAt: now, updatedAt: now, createdBy: actorId, statusHistory: [{ from: null, to: 'pending_activation', actorId, createdAt: now }], demoRecord: false };
   const inserted = await accounts.insertOne(account as never);
   return { item: { ...stripSensitiveFields(account), id: inserted.insertedId.toString() }, invitationCreated: false, auditAction: 'partner_account_created', auditTarget: `account:${inserted.insertedId}`, auditDetails: { role, applicantType, category, applicationId: applicationId && applicationId !== 'invalid' ? applicationId.toString() : null } };
 }
@@ -171,6 +174,15 @@ export async function updatePartnerAccount(db: Db, id: string, body: Record<stri
     if (body.partnershipCategory !== current.partnershipCategory) { updates.partnershipCategory = body.partnershipCategory; changes.categoryChanged = true; }
   }
   if (typeof body.administrativeNote === 'string') updates.administrativeNote = body.administrativeNote.trim().slice(0, 2000);
+  const compensation = parseCompensationInput(body);
+  if (compensation.compensationModel !== undefined && compensation.compensationModel !== current.compensationModel) {
+    updates.compensationModel = compensation.compensationModel;
+    changes.compensationModel = compensation.compensationModel;
+  }
+  if (compensation.commissionPercent !== undefined && compensation.commissionPercent !== current.commissionPercent) {
+    updates.commissionPercent = compensation.commissionPercent;
+    changes.commissionPercent = compensation.commissionPercent;
+  }
   if (typeof body.status === 'string') {
     const next = body.status;
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : '';
@@ -194,5 +206,5 @@ export async function updatePartnerAccount(db: Db, id: string, body: Record<stri
     await db.collection('partner_sessions').updateMany({ accountId: id, revokedAt: { $exists: false } } as never, { $set: { revokedAt: new Date(), revokedReason } } as never);
   }
   const updated = await accounts.findOne({ _id: objectId } as never);
-  return { item: updated ? { ...stripSensitiveFields(updated), id } : updated, auditAction: changes.status ? 'partner_account_status_changed' : 'partner_account_updated', auditTarget: `account:${id}`, auditDetails: changes };
+  return { item: updated ? { ...stripSensitiveFields(updated), id, referralCode: typeof updated.referralCode === 'string' ? updated.referralCode : null, ...compensationOf(updated as Record<string, unknown>) } : updated, auditAction: changes.status ? 'partner_account_status_changed' : 'partner_account_updated', auditTarget: `account:${id}`, auditDetails: changes };
 }

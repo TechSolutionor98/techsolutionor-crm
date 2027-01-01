@@ -9,6 +9,7 @@ export const partnerRouter = Router();
 partnerRouter.use(requirePartnerRole('agent', 'sub_agent'));
 
 partnerRouter.get('/me', partner.getMe);
+partnerRouter.get('/referral', partner.getReferral);
 partnerRouter.get('/overview', requirePermission('dashboard', 'view'), partner.getOverview);
 partnerRouter.get('/applications', requirePermission('applications', 'view'), partner.getApplications);
 partnerRouter.get('/sub-agents', requirePartnerRole('agent'), requirePermission('sub_agents', 'view'), partner.getSubAgents);

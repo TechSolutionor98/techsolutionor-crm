@@ -5,8 +5,9 @@ import { readDataScope } from '../middlewares/ownership.js';
 import type { AuthUser } from '../middlewares/auth.js';
 import {
   toActor,
-  getCrmOverview,
+  getCrmOverview, getCrmToday,
   listLeads, getLead, createLead, updateLead, assignLead, moveLeadStage, scheduleFollowUp, convertLeadToClient, deleteLead,
+  importLeadsCsv, listSoftLeads, createSoftLead, convertSoftLead, deleteSoftLead,
   listClients, getClient, getClientDetail, createClient, updateClient, deleteClient,
   listServices, getService, createService, updateService, deleteService,
   listProjects, getProject, createProject, updateProject, createTask, updateTask, addProjectNote, listProjectActivity, deleteProject,
@@ -15,6 +16,7 @@ import {
 } from '../services/crm-service.js';
 import {
   leadCreateSchema, leadUpdateSchema, leadAssignmentSchema, followUpSchema, pipelineStageSchema,
+  leadImportSchema, softLeadCreateSchema,
   clientCreateSchema, clientUpdateSchema,
   serviceCreateSchema, serviceUpdateSchema,
   projectCreateSchema, projectUpdateSchema, taskCreateSchema, taskUpdateSchema,
@@ -55,6 +57,11 @@ export async function getOverview(req: Request, res: Response) {
   catch (error) { return guard(error, req, res, 'CRM overview could not be loaded.'); }
 }
 
+export async function getToday(req: Request, res: Response) {
+  try { return ok(req, res, await getCrmToday(await getDb(), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Today could not be loaded.'); }
+}
+
 export async function getLeads(req: Request, res: Response) {
   try {
     const parsed = parseQuery(req, res);
@@ -92,12 +99,55 @@ export async function postLeadAssign(req: Request, res: Response) {
   } catch (error) { return guard(error, req, res, 'Lead assignment could not be updated.'); }
 }
 
+// Serves both POST /leads/:id/stage { from, to } (legacy) and
+// PATCH /leads/:id/stage { stage } (Phase 1).
 export async function postLeadStage(req: Request, res: Response) {
   try {
     const parsed = parse(req, res, pipelineStageSchema);
     if (!parsed) return;
-    return ok(req, res, await moveLeadStage(await getDb(), pathId(req), parsed.to, actor(req)));
+    return ok(req, res, await moveLeadStage(await getDb(), pathId(req), parsed.stage, actor(req)));
   } catch (error) { return guard(error, req, res, 'Lead stage could not be updated.'); }
+}
+
+export async function postLeadImport(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, leadImportSchema);
+    if (!parsed) return;
+    return ok(req, res, await importLeadsCsv(await getDb(), parsed.csv, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Leads could not be imported.'); }
+}
+
+export async function getSoftLeads(req: Request, res: Response) {
+  try {
+    const params = query(req);
+    if (params.status && params.status !== 'open' && params.status !== 'converted') {
+      return fail(req, res, 400, 'VALIDATION_ERROR', 'Status must be open or converted.');
+    }
+    return ok(req, res, await listSoftLeads(await getDb(), {
+      search: params.search || params.q || '',
+      status: params.status || '',
+      page: Number(params.page) || undefined,
+      limit: Number(params.limit) || undefined,
+    }, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Soft leads could not be loaded.'); }
+}
+
+export async function postSoftLead(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, softLeadCreateSchema);
+    if (!parsed) return;
+    return ok(req, res, await createSoftLead(await getDb(), parsed, actor(req)), 201);
+  } catch (error) { return guard(error, req, res, 'Soft lead could not be created.'); }
+}
+
+export async function postSoftLeadConvert(req: Request, res: Response) {
+  try { return ok(req, res, await convertSoftLead(await getDb(), pathId(req), actor(req)), 201); }
+  catch (error) { return guard(error, req, res, 'Soft lead could not be converted.'); }
+}
+
+export async function deleteSoftLeadById(req: Request, res: Response) {
+  try { return ok(req, res, await deleteSoftLead(await getDb(), pathId(req), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Soft lead could not be deleted.'); }
 }
 
 export async function postLeadFollowUp(req: Request, res: Response) {

@@ -2,6 +2,7 @@
 import { getDb } from '../config/database.js';
 import { ok, fail, HttpError } from '../utils/http.js';
 import { recordAudit } from '../services/audit-service.js';
+import { getPartnerReferral } from '../services/referral-service.js';
 import {
   getPartnerProfile,
   getPartnerOverview,
@@ -36,6 +37,10 @@ function auditIp(req: Request) { return req.header('x-forwarded-for')?.split(','
 export async function getMe(req: Request, res: Response) {
   try { return ok(req, res, await getPartnerProfile(await getDb(), actor(req))); }
   catch (error) { if (error instanceof HttpError) return fail(req, res, error.status, error.code, error.message); return fail(req, res, 503, 'SERVICE_UNAVAILABLE', 'Profile could not be loaded.'); }
+}
+export async function getReferral(req: Request, res: Response) {
+  try { return ok(req, res, await getPartnerReferral(await getDb(), actor(req))); }
+  catch (error) { if (error instanceof HttpError) return fail(req, res, error.status, error.code, error.message); return fail(req, res, 503, 'SERVICE_UNAVAILABLE', 'Referral details could not be loaded.'); }
 }
 export async function getOverview(req: Request, res: Response) {
   try { return ok(req, res, await getPartnerOverview(await getDb(), actor(req))); }

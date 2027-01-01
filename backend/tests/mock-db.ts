@@ -117,8 +117,17 @@ class MockCollection {
         for (const doc of items) {
           const groupId = resolveExpr(idExpr, doc);
           const key = groupId === undefined || groupId === null ? 'null' : JSON.stringify(groupId);
-          if (!groups.has(key)) groups.set(key, { _id: groupId, count: 0 });
-          groups.get(key)!.count++;
+          if (!groups.has(key)) {
+            const fresh: Record<string, any> = { _id: groupId };
+            for (const field of Object.keys(groupSpec)) if (field !== '_id' && field !== D + 'id') fresh[field] = 0;
+            groups.set(key, fresh);
+          }
+          const group = groups.get(key)!;
+          for (const [field, spec] of Object.entries(groupSpec)) {
+            if (field === '_id' || field === D + 'id') continue;
+            const sumExpr = spec && typeof spec === 'object' ? (spec as Record<string, any>)[D + 'sum'] : undefined;
+            if (sumExpr !== undefined) group[field] += Number(resolveExpr(sumExpr, doc)) || 0;
+          }
         }
         items = [...groups.values()];
       }
@@ -218,15 +227,30 @@ function matches(doc: Doc, filter: Record<string, any>): boolean {
   if (filter.$or && !filter.$or.some((sub: Record<string, any>) => matches(doc, sub))) return false;
   for (const [key, value] of Object.entries(filter)) {
     if (key === '$and' || key === '$or') continue;
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      if ('$gt' in value) { if (!(new Date(doc[key]) > new Date(value.$gt))) return false; continue; }
-      if ('$gte' in value) { if (!(new Date(doc[key]) >= new Date(value.$gte))) return false; continue; }
-      if ('$lte' in value) {
-        if (value.$lte && typeof value.$lte === 'object' && '$literal' in value.$lte) continue;
-        if (!(new Date(doc[key]) <= new Date(value.$lte))) return false; continue;
+    if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date) && !(value instanceof RegExp)
+      && Object.keys(value).some((op) => op.startsWith('$'))) {
+      // Every operator in the object must hold (e.g. { $exists: true, $ne: null }).
+      for (const [op, operand] of Object.entries(value)) {
+        if (op === '$gt') { if (!(new Date(doc[key]) > new Date(operand as any))) return false; }
+        else if (op === '$gte') { if (!(new Date(doc[key]) >= new Date(operand as any))) return false; }
+        else if (op === '$lt') { if (!(new Date(doc[key]) < new Date(operand as any))) return false; }
+        else if (op === '$lte') {
+          if (operand && typeof operand === 'object' && '$literal' in (operand as any)) continue;
+          if (!(new Date(doc[key]) <= new Date(operand as any))) return false;
+        }
+        else if (op === '$exists') { const has = Object.prototype.hasOwnProperty.call(doc, key); if (operand !== has) return false; }
+        else if (op === '$in') {
+          const candidates: any[] = operand as any[];
+          if (doc[key] === null || doc[key] === undefined) { if (!candidates.includes(null)) return false; }
+          else if (!candidates.some((candidate: any) => valuesEqual(doc[key], candidate))) return false;
+        }
+        else if (op === '$nin') {
+          const candidates: any[] = operand as any[];
+          if (candidates.some((candidate: any) => valuesEqual(doc[key], candidate))) return false;
+        }
+        else if (op === '$ne') { if (valuesEqual(doc[key], operand)) return false; }
       }
-      if ('$exists' in value) { const has = Object.prototype.hasOwnProperty.call(doc, key); if (value.$exists !== has) return false; continue; }
-      if ('$in' in value) { const candidates: any[] = value.$in; if (doc[key] === null || doc[key] === undefined) { if (!candidates.includes(null)) return false; } else if (!candidates.some((candidate: any) => valuesEqual(doc[key], candidate))) return false; continue; }
+      continue;
     }
     if (key === '_id') { if (String(doc._id) !== String(value)) return false; continue; }
     if (!valuesEqual(doc[key], value)) return false;

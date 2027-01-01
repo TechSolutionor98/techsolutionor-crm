@@ -7,15 +7,20 @@ import {
   LEAD_SOURCES,
   PIPELINE_STAGES,
   PIPELINE_STAGE_LABELS,
+  SERVICE_INTERESTS,
+  normalizeLeadStage,
   type Client,
   type CrmOverview,
+  type CrmToday,
   type Lead,
   type LeadActivity,
+  type LeadRelationship,
   type PipelineStage,
   type Project,
   type ProjectTask,
   type Proposal,
   type ServiceCatalogItem,
+  type SoftLead,
 } from '../../../shared/index.js';
 
 type Doc = Record<string, any>;
@@ -23,9 +28,13 @@ type Scope = { agentIds: string[] } | null;
 
 export interface CrmListQuery {
   q?: string;
+  search?: string;
   status?: string;
   source?: string;
   stage?: string;
+  country?: string;
+  dateFrom?: string;
+  dateTo?: string;
   clientId?: string;
   agentId?: string;
   page?: number;
@@ -56,6 +65,47 @@ const dateValue = (value: unknown): Date | null => (value instanceof Date
     : null);
 const reference = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 const error = (status: number, code: string, message: string) => new HttpError(status, code, message);
+
+// Stored stage values that read back as a given Phase 1 stage (legacy mapping).
+const STAGE_STORAGE_VALUES: Partial<Record<PipelineStage, string[]>> = {
+  proposal_sent: ['proposal_sent', 'proposal'],
+  project_started: ['project_started', 'won'],
+};
+const stageStorageValues = (stage: PipelineStage): string[] => STAGE_STORAGE_VALUES[stage] || [stage];
+
+// Stages that still need follow-up / can go stale. Everything else
+// (project_started, in_delivery, lost, rejected, dormant) is closed for
+// Today purposes.
+const CLOSED_STAGES: PipelineStage[] = ['project_started', 'in_delivery', 'lost', 'rejected', 'dormant'];
+const ACTIVE_STAGES: PipelineStage[] = PIPELINE_STAGES.filter((stage) => !CLOSED_STAGES.includes(stage));
+const ACTIVE_STAGE_STORAGE_VALUES: string[] = ACTIVE_STAGES.flatMap(stageStorageValues);
+// Prospect window: proposal_sent..approved in pipeline order.
+const PROSPECT_STAGES: PipelineStage[] = PIPELINE_STAGES.slice(
+  PIPELINE_STAGES.indexOf('proposal_sent'),
+  PIPELINE_STAGES.indexOf('approved') + 1,
+);
+
+function splitName(name: string): { firstName: string; lastName: string } {
+  const parts = text(name).split(/\s+/).filter(Boolean);
+  return { firstName: parts[0] || '', lastName: parts.slice(1).join(' ') };
+}
+
+// Relationship rule (simple, derived on read, never stored):
+//   client   - convertedClientId set, or stage project_started / in_delivery
+//   prospect - stage in proposal_sent..approved, or a proposal exists
+//   lead     - everything else (including lost / rejected / dormant)
+function leadRelationship(doc: Doc, stage: PipelineStage, hasProposal: boolean): LeadRelationship {
+  if (doc.convertedClientId || stage === 'project_started' || stage === 'in_delivery') return 'client';
+  if (PROSPECT_STAGES.includes(stage) || hasProposal) return 'prospect';
+  return 'lead';
+}
+
+function leadDisplayName(doc: Doc): string {
+  return text(doc.name) || [text(doc.firstName), text(doc.lastName)].filter(Boolean).join(' ');
+}
+function leadBusinessName(doc: Doc): string {
+  return text(doc.businessName) || text(doc.company);
+}
 
 function scopeFilter(scope: Scope): Doc {
   if (!scope) return {};
@@ -90,27 +140,55 @@ function mapActivity(item: Doc): LeadActivity {
   };
 }
 
-function mapLead(doc: Doc, activity: Doc[] = []): Lead {
+function mapLead(doc: Doc, activity: Doc[] = [], hasProposal = false): Lead {
+  const stage = normalizeLeadStage(doc.status) || normalizeLeadStage(doc.stage) || 'new';
+  const name = leadDisplayName(doc);
+  const split = splitName(name);
+  const businessName = leadBusinessName(doc);
+  const estimatedBudget = num(doc.estimatedBudget ?? doc.estimatedValue);
+  const createdAt = iso(doc.createdAt) || new Date(0).toISOString();
+  const updatedAt = iso(doc.updatedAt) || createdAt;
   return {
     id: String(doc._id),
     reference: String(doc.reference || ''),
-    name: text(doc.name),
+    name,
+    firstName: text(doc.firstName) || split.firstName,
+    lastName: text(doc.lastName) || split.lastName,
     email: text(doc.email),
     phone: text(doc.phone),
-    company: text(doc.company),
+    company: businessName,
+    businessName,
+    website: text(doc.website),
     country: text(doc.country),
     source: (LEAD_SOURCES as readonly string[]).includes(doc.source) ? doc.source : 'manual',
-    status: PIPELINE_STAGES.includes(doc.status) ? doc.status : 'new',
+    status: stage,
+    stage,
+    serviceInterest: Array.isArray(doc.serviceInterest)
+      ? doc.serviceInterest.filter((item: unknown) => (SERVICE_INTERESTS as readonly string[]).includes(String(item)))
+      : [],
+    relationship: leadRelationship(doc, stage, hasProposal),
     assignedAgentId: doc.assignedAgentId ? String(doc.assignedAgentId) : null,
     assignedSubAgentId: doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null,
-    estimatedValue: num(doc.estimatedValue),
+    estimatedValue: estimatedBudget,
+    estimatedBudget,
     currency: text(doc.currency) || 'USD',
     notes: text(doc.notes),
     nextFollowUpAt: iso(doc.nextFollowUpAt),
-    createdAt: iso(doc.createdAt) || new Date(0).toISOString(),
-    updatedAt: iso(doc.updatedAt) || iso(doc.createdAt) || new Date(0).toISOString(),
+    lastActivityAt: iso(doc.lastActivityAt) || updatedAt,
+    referralCode: doc.referralCode ? String(doc.referralCode) : null,
+    convertedClientId: doc.convertedClientId ? String(doc.convertedClientId) : null,
+    createdAt,
+    updatedAt,
     activity: activity.map(mapActivity),
   };
+}
+
+async function proposalLeadIds(db: Db, leadIds: string[]): Promise<Set<string>> {
+  if (!leadIds.length) return new Set();
+  const docs = await db.collection('crm_proposals')
+    .find({ leadId: { $in: leadIds } } as never, { projection: { leadId: 1, deletedAt: 1 } } as never)
+    .toArray() as Doc[];
+  return new Set(docs.filter((doc) => !doc.deletedAt).map((doc) => String(doc.leadId)));
 }
 
 function mapClient(doc: Doc): Client {
@@ -319,7 +397,7 @@ function makeFilter(query: CrmListQuery, scope: Scope, fields: string[], extra?:
   if (scope) filters.push(scopeFilter(scope));
   if (extra) extra(filters);
   if (query.agentId) filters.push({ $or: [{ assignedAgentId: query.agentId }, { assignedSubAgentId: query.agentId }] });
-  const q = text(query.q);
+  const q = text(query.q) || text(query.search);
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i');
     filters.push({ $or: fields.map((field) => ({ [field]: pattern })) });
@@ -328,11 +406,31 @@ function makeFilter(query: CrmListQuery, scope: Scope, fields: string[], extra?:
 }
 
 function leadFilter(query: CrmListQuery, scope: Scope) {
-  return makeFilter(query, scope, ['name', 'email', 'phone', 'company', 'reference'], (filters) => {
-    const status = query.status || query.stage;
-    if (status && PIPELINE_STAGES.includes(status as PipelineStage)) filters.push({ status });
-    if (query.source && (LEAD_SOURCES as readonly string[]).includes(query.source)) filters.push({ source: query.source });
-  });
+  return makeFilter(
+    query,
+    scope,
+    ['name', 'firstName', 'lastName', 'email', 'phone', 'company', 'businessName', 'website', 'reference'],
+    (filters) => {
+      const stage = normalizeLeadStage(query.stage || query.status);
+      if (stage) filters.push({ status: { $in: stageStorageValues(stage) } });
+      if (query.source && (LEAD_SOURCES as readonly string[]).includes(query.source)) filters.push({ source: query.source });
+      if (text(query.country)) {
+        filters.push({ country: new RegExp(`^${escapeRegex(text(query.country))}$`, 'i') });
+      }
+      // Created-date range. A date-only dateTo is inclusive of that whole day.
+      const createdAt: Doc = {};
+      const from = dateValue(query.dateFrom);
+      if (from && !Number.isNaN(from.getTime())) createdAt.$gte = from;
+      const toRaw = text(query.dateTo);
+      const to = dateValue(toRaw);
+      if (to && !Number.isNaN(to.getTime())) {
+        createdAt.$lte = /^\d{4}-\d{2}-\d{2}$/.test(toRaw)
+          ? new Date(to.getTime() + 24 * 60 * 60 * 1000 - 1)
+          : to;
+      }
+      if (Object.keys(createdAt).length) filters.push({ createdAt });
+    },
+  );
 }
 
 function clientFilter(query: CrmListQuery, scope: Scope) {
@@ -367,7 +465,11 @@ export async function listLeads(db: Db, query: CrmListQuery, actor: ActorInput) 
     : [];
   const grouped = new Map<string, Doc[]>();
   activities.forEach((item: Doc) => grouped.set(String(item.leadId), [...(grouped.get(String(item.leadId)) || []), item]));
-  return listResult(docs.map((d: Doc) => mapLead(d, grouped.get(String(d._id)) || [])), total, page, limit);
+  const withProposal = await proposalLeadIds(db, ids);
+  return listResult(
+    docs.map((d: Doc) => mapLead(d, grouped.get(String(d._id)) || [], withProposal.has(String(d._id)))),
+    total, page, limit,
+  );
 }
 
 export async function getLead(db: Db, id: string, actor: ActorInput): Promise<Lead> {
@@ -377,7 +479,8 @@ export async function getLead(db: Db, id: string, actor: ActorInput): Promise<Le
   if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Lead not found.');
   assertVisible(doc, actor);
   const activities = await db.collection('crm_lead_activity').find({ leadId: id } as never).sort({ createdAt: -1 }).toArray();
-  return mapLead(doc, activities as Doc[]);
+  const withProposal = await proposalLeadIds(db, [id]);
+  return mapLead(doc, activities as Doc[], withProposal.has(id));
 }
 
 export async function createLead(db: Db, input: Doc, actor: ActorInput) {
@@ -385,23 +488,40 @@ export async function createLead(db: Db, input: Doc, actor: ActorInput) {
   assertAssignmentInScope(actor, agentId, subAgentId, 'leads');
   await assertAssignedPartner(db, agentId, subAgentId);
   const now = new Date();
-  const status = PIPELINE_STAGES.includes(input.status) ? input.status : 'new';
+  const status = normalizeLeadStage(input.stage) || normalizeLeadStage(input.status) || 'new';
+  const split = splitName(text(input.name));
+  const firstName = text(input.firstName) || split.firstName;
+  const lastName = text(input.lastName) || split.lastName;
+  const businessName = text(input.businessName) || text(input.company);
+  const estimatedBudget = num(input.estimatedBudget ?? input.estimatedValue);
   const doc = {
     reference: reference('LD'),
-    name: input.name,
-    email: String(input.email).toLowerCase(),
+    name: text(input.name) || [firstName, lastName].filter(Boolean).join(' '),
+    firstName,
+    lastName,
+    email: String(input.email || '').toLowerCase(),
     phone: text(input.phone),
-    company: text(input.company),
+    company: businessName,
+    businessName,
+    website: text(input.website),
     country: text(input.country),
+    serviceInterest: Array.isArray(input.serviceInterest)
+      ? input.serviceInterest.filter((item: unknown) => (SERVICE_INTERESTS as readonly string[]).includes(String(item)))
+      : [],
     source: (LEAD_SOURCES as readonly string[]).includes(input.source) ? input.source : 'manual',
     status,
     assignedAgentId: agentId,
     assignedSubAgentId: subAgentId,
     ownerId: subAgentId || agentId,
-    estimatedValue: num(input.estimatedValue),
+    estimatedValue: estimatedBudget,
+    estimatedBudget,
     currency: text(input.currency) || 'USD',
     notes: text(input.notes),
     nextFollowUpAt: dateValue(input.nextFollowUpAt),
+    lastActivityAt: now,
+    // Set only by internal callers (public referral intake); the CRM create
+    // schema is strict and never accepts it from a partner request.
+    referralCode: text(input.referralCode) || null,
     createdAt: now,
     updatedAt: now,
   };
@@ -414,14 +534,37 @@ export async function createLead(db: Db, input: Doc, actor: ActorInput) {
 export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInput) {
   const existing = await getLead(db, id, actor);
   const allowed: Doc = {};
-  for (const field of ['name', 'phone', 'company', 'country', 'notes', 'currency']) {
+  for (const field of ['phone', 'country', 'notes', 'currency', 'website']) {
     if (input[field] !== undefined) allowed[field] = text(input[field]);
+  }
+  // Name fields and their legacy alias stay in sync whichever side is edited.
+  if (input.name !== undefined || input.firstName !== undefined || input.lastName !== undefined) {
+    const split = splitName(text(input.name));
+    const firstName = input.firstName !== undefined ? text(input.firstName) : (text(input.name) ? split.firstName : existing.firstName);
+    const lastName = input.lastName !== undefined ? text(input.lastName) : (text(input.name) ? split.lastName : existing.lastName);
+    allowed.firstName = firstName;
+    allowed.lastName = lastName;
+    allowed.name = [firstName, lastName].filter(Boolean).join(' ') || text(input.name) || existing.name;
+  }
+  if (input.businessName !== undefined || input.company !== undefined) {
+    const businessName = input.businessName !== undefined ? text(input.businessName) : text(input.company);
+    allowed.businessName = businessName;
+    allowed.company = businessName;
+  }
+  if (input.serviceInterest !== undefined) {
+    allowed.serviceInterest = Array.isArray(input.serviceInterest)
+      ? input.serviceInterest.filter((item: unknown) => (SERVICE_INTERESTS as readonly string[]).includes(String(item)))
+      : [];
   }
   if (input.email) allowed.email = String(input.email).toLowerCase();
   if (input.source && (LEAD_SOURCES as readonly string[]).includes(input.source)) allowed.source = input.source;
-  if (input.estimatedValue !== undefined) allowed.estimatedValue = num(input.estimatedValue);
-  const nextStatus = input.pipelineStage || input.status;
-  if (nextStatus && PIPELINE_STAGES.includes(nextStatus)) allowed.status = nextStatus;
+  if (input.estimatedBudget !== undefined || input.estimatedValue !== undefined) {
+    const estimatedBudget = num(input.estimatedBudget ?? input.estimatedValue);
+    allowed.estimatedBudget = estimatedBudget;
+    allowed.estimatedValue = estimatedBudget;
+  }
+  const nextStatus = normalizeLeadStage(input.pipelineStage || input.stage || input.status);
+  if (nextStatus) allowed.status = nextStatus;
   if (input.nextFollowUpAt !== undefined) allowed.nextFollowUpAt = dateValue(input.nextFollowUpAt);
   if (input.assignedAgentId !== undefined || input.assignedSubAgentId !== undefined) {
     const agentId = input.assignedAgentId !== undefined
@@ -436,7 +579,11 @@ export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInp
     allowed.assignedSubAgentId = subAgentId;
     allowed.ownerId = subAgentId || agentId;
   }
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { ...allowed, updatedAt: new Date() } } as never);
+  const now = new Date();
+  await db.collection('crm_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { ...allowed, updatedAt: now, lastActivityAt: now } } as never,
+  );
   if (allowed.status && allowed.status !== existing.status) {
     await recordLeadActivity(db, id, 'status', `Lead moved from ${PIPELINE_STAGE_LABELS[existing.status as PipelineStage]} to ${PIPELINE_STAGE_LABELS[allowed.status as PipelineStage]}.`, actor);
   } else if (Object.keys(allowed).length) {
@@ -459,6 +606,7 @@ export async function assignLead(db: Db, id: string, input: { assignedAgentId: s
       assignedSubAgentId: input.assignedSubAgentId || null,
       ownerId: input.assignedSubAgentId || input.assignedAgentId,
       updatedAt: new Date(),
+      lastActivityAt: new Date(),
     },
   } as never);
   await recordLeadActivity(db, id, 'assignment', 'Lead assignment updated.', actor);
@@ -466,10 +614,16 @@ export async function assignLead(db: Db, id: string, input: { assignedAgentId: s
   return getLead(db, id, actor);
 }
 
-export async function moveLeadStage(db: Db, id: string, stage: PipelineStage, actor: ActorInput) {
+export async function moveLeadStage(db: Db, id: string, stageInput: string, actor: ActorInput) {
+  const stage = normalizeLeadStage(stageInput);
+  if (!stage) throw error(400, 'VALIDATION_ERROR', 'Choose a valid pipeline stage.');
   const existing = await getLead(db, id, actor);
-  if (existing.status === stage) return existing;
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { status: stage, updatedAt: new Date() } } as never);
+  const now = new Date();
+  await db.collection('crm_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { status: stage, updatedAt: now, lastActivityAt: now } } as never,
+  );
+  if (existing.status === stage) return getLead(db, id, actor);
   await recordLeadActivity(db, id, 'status', `Lead moved from ${PIPELINE_STAGE_LABELS[existing.status as PipelineStage]} to ${PIPELINE_STAGE_LABELS[stage]}.`, actor);
   await recordAudit(db, actor, 'lead_stage_changed', `lead:${id}`, { from: existing.status, to: stage });
   return getLead(db, id, actor);
@@ -477,7 +631,11 @@ export async function moveLeadStage(db: Db, id: string, stage: PipelineStage, ac
 
 export async function scheduleFollowUp(db: Db, id: string, dueAt: Date, note: string, actor: ActorInput) {
   await getLead(db, id, actor);
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { nextFollowUpAt: dueAt, updatedAt: new Date() } } as never);
+  const now = new Date();
+  await db.collection('crm_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { nextFollowUpAt: dueAt, updatedAt: now, lastActivityAt: now } } as never,
+  );
   await recordLeadActivity(db, id, 'follow_up', note || 'Follow-up scheduled.', actor, dueAt);
   await recordAudit(db, actor, 'lead_follow_up_scheduled', `lead:${id}`, {});
   return getLead(db, id, actor);
@@ -486,7 +644,8 @@ export async function scheduleFollowUp(db: Db, id: string, dueAt: Date, note: st
 export async function convertLeadToClient(db: Db, id: string, actor: ActorInput) {
   const lead = await getLead(db, id, actor);
   const rawLead = await db.collection('crm_leads').findOne({ _id: objectId(id) } as never) as Doc | null;
-  const alreadyConverted = lead.status === 'won'
+  const alreadyConverted = lead.status === 'project_started'
+    || lead.status === 'in_delivery'
     || !!rawLead?.convertedClientId
     || !!(await db.collection('crm_clients').findOne({ convertedFromLeadId: id } as never));
   if (alreadyConverted) {
@@ -512,7 +671,10 @@ export async function convertLeadToClient(db: Db, id: string, actor: ActorInput)
     convertedFromLeadId: id,
   };
   const result = await db.collection('crm_clients').insertOne(clientDoc as never);
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: { status: 'won', convertedClientId: String(result.insertedId), updatedAt: now } } as never);
+  await db.collection('crm_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { status: 'project_started', convertedClientId: String(result.insertedId), updatedAt: now, lastActivityAt: now } } as never,
+  );
   await recordLeadActivity(db, id, 'converted', `Lead converted to client ${clientDoc.reference}.`, actor);
   await recordAudit(db, actor, 'lead_converted_to_client', `lead:${id}`, { clientId: String(result.insertedId) });
   const client = await db.collection('crm_clients').findOne({ _id: result.insertedId } as never) as Doc;
@@ -525,6 +687,361 @@ export async function deleteLead(db: Db, id: string, actor: ActorInput) {
   await recordLeadActivity(db, id, 'updated', 'Lead closed as lost.', actor);
   await recordAudit(db, actor, 'lead_deleted', `lead:${id}`, {});
   return { ok: true };
+}
+
+
+// ---------------------------------------------------------------------------
+// CSV lead import: POST /api/crm/leads/import { csv }
+// Header row: firstName,lastName,businessName,email,phone,website,country,
+// estimatedBudget,notes (case-insensitive, extra columns ignored). Each data
+// row is validated independently; valid rows are created scoped to the caller
+// through createLead, invalid rows are reported with their 1-based file row
+// number (header is row 1). Caps: 400k characters (validator), 500 data rows.
+// ---------------------------------------------------------------------------
+const CSV_IMPORT_MAX_ROWS = 500;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Minimal RFC-4180-style parser: quoted fields, embedded commas/newlines and
+// doubled-quote escapes. Returns rows of trimmed cell strings.
+function parseCsv(csv: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  const source = csv.replace(/^\uFEFF/, '');
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
+    if (quoted) {
+      if (char === '"') {
+        if (source[i + 1] === '"') { cell += '"'; i += 1; } else quoted = false;
+      } else cell += char;
+    } else if (char === '"' && cell === '') {
+      quoted = true;
+    } else if (char === ',') {
+      row.push(cell.trim()); cell = '';
+    } else if (char === '\n' || char === '\r') {
+      if (char === '\r' && source[i + 1] === '\n') i += 1;
+      row.push(cell.trim()); cell = '';
+      rows.push(row); row = [];
+    } else cell += char;
+  }
+  if (cell !== '' || row.length) { row.push(cell.trim()); rows.push(row); }
+  return rows;
+}
+
+export async function importLeadsCsv(db: Db, csv: string, actor: ActorInput) {
+  const rows = parseCsv(csv);
+  if (!rows.length) throw error(400, 'VALIDATION_ERROR', 'The CSV file is empty.');
+  const headers = rows[0].map((header) => header.trim().toLowerCase());
+  const column = (name: string) => headers.indexOf(name.toLowerCase());
+  const required = ['firstName', 'lastName', 'email'];
+  const missing = required.filter((name) => column(name) === -1);
+  if (missing.length) {
+    throw error(400, 'VALIDATION_ERROR', `CSV header is missing required column(s): ${missing.join(', ')}.`);
+  }
+  const dataRows = rows.slice(1);
+  if (dataRows.length > CSV_IMPORT_MAX_ROWS) {
+    throw error(400, 'VALIDATION_ERROR', `CSV import is limited to ${CSV_IMPORT_MAX_ROWS} rows per file.`);
+  }
+  const cell = (row: string[], name: string) => {
+    const index = column(name);
+    return index === -1 ? '' : text(row[index]).slice(0, 4000);
+  };
+  let created = 0;
+  const errors: Array<{ row: number; message: string }> = [];
+  for (let index = 0; index < dataRows.length; index += 1) {
+    const row = dataRows[index];
+    const rowNumber = index + 2; // header is row 1
+    if (!row.some((value) => text(value))) continue; // blank line
+    const firstName = cell(row, 'firstName');
+    const lastName = cell(row, 'lastName');
+    const email = cell(row, 'email').toLowerCase();
+    const budgetRaw = cell(row, 'estimatedBudget');
+    const website = cell(row, 'website');
+    if (!firstName || !lastName) { errors.push({ row: rowNumber, message: 'First name and last name are required.' }); continue; }
+    if (!EMAIL_PATTERN.test(email)) { errors.push({ row: rowNumber, message: 'A valid email is required.' }); continue; }
+    if (budgetRaw && (!Number.isFinite(Number(budgetRaw)) || Number(budgetRaw) < 0)) {
+      errors.push({ row: rowNumber, message: 'Estimated budget must be a number of 0 or more.' }); continue;
+    }
+    if (website && /\s/.test(website)) { errors.push({ row: rowNumber, message: 'Website must not contain spaces.' }); continue; }
+    try {
+      await createLead(db, {
+        firstName: firstName.slice(0, 80),
+        lastName: lastName.slice(0, 80),
+        businessName: cell(row, 'businessName').slice(0, 180),
+        email,
+        phone: cell(row, 'phone').slice(0, 40),
+        website: website.slice(0, 300),
+        country: cell(row, 'country').slice(0, 80),
+        estimatedBudget: budgetRaw ? Number(budgetRaw) : 0,
+        notes: cell(row, 'notes'),
+        source: 'manual',
+      }, actor);
+      created += 1;
+    } catch (caught) {
+      errors.push({ row: rowNumber, message: caught instanceof HttpError ? caught.message : 'Row could not be imported.' });
+    }
+  }
+  await recordAudit(db, actor, 'leads_imported', 'leads:import', { created, skipped: errors.length });
+  return { created, skipped: errors.length, errors };
+}
+
+// ---------------------------------------------------------------------------
+// Soft leads (crm_soft_leads): lightweight captures scoped exactly like leads
+// (assignedAgentId / assignedSubAgentId / ownerId). Converting creates a real
+// lead (source manual, linked via softLeadId on the lead document) and marks
+// the soft lead converted. Delete is a soft delete.
+// ---------------------------------------------------------------------------
+function mapSoftLead(doc: Doc): SoftLead {
+  const createdAt = iso(doc.createdAt) || new Date(0).toISOString();
+  return {
+    id: String(doc._id),
+    name: text(doc.name),
+    email: text(doc.email),
+    phone: text(doc.phone),
+    businessName: text(doc.businessName) || text(doc.company),
+    source: text(doc.source) || 'manual',
+    note: text(doc.note) || text(doc.notes),
+    status: doc.status === 'converted' ? 'converted' : 'open',
+    convertedLeadId: doc.convertedLeadId ? String(doc.convertedLeadId) : null,
+    assignedAgentId: doc.assignedAgentId ? String(doc.assignedAgentId) : null,
+    assignedSubAgentId: doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null,
+    ownerId: doc.ownerId ? String(doc.ownerId) : null,
+    createdAt,
+    updatedAt: iso(doc.updatedAt) || createdAt,
+  };
+}
+
+async function getSoftLeadDoc(db: Db, id: string, actor: ActorInput): Promise<Doc> {
+  const oid = objectId(id);
+  if (!oid) throw error(404, 'NOT_FOUND', 'Soft lead not found.');
+  const doc = await db.collection('crm_soft_leads').findOne({ _id: oid } as never) as Doc | null;
+  if (!doc || doc.deletedAt) throw error(404, 'NOT_FOUND', 'Soft lead not found.');
+  assertVisible(doc, actor);
+  return doc;
+}
+
+export async function listSoftLeads(
+  db: Db,
+  query: { search?: string; q?: string; status?: string; page?: number; limit?: number },
+  actor: ActorInput,
+) {
+  const scope = actor.dataScope ?? null;
+  const page = Math.min(10000, Math.max(1, Number(query.page) || 1));
+  const limit = Math.min(500, Math.max(1, Number(query.limit) || 100));
+  const baseFilters: Doc[] = [{ ...NOT_DELETED }];
+  if (scope) baseFilters.push(scopeFilter(scope));
+  const collection = db.collection('crm_soft_leads');
+  // Stats cover the caller's whole scoped set, not the search/status filter.
+  const [statsTotal, statsConverted] = await Promise.all([
+    collection.countDocuments({ $and: baseFilters } as never),
+    collection.countDocuments({ $and: [...baseFilters, { status: 'converted' }] } as never),
+  ]);
+  const filters = [...baseFilters];
+  if (query.status === 'open' || query.status === 'converted') filters.push({ status: query.status });
+  const search = text(query.search) || text(query.q);
+  if (search) {
+    const pattern = new RegExp(escapeRegex(search), 'i');
+    filters.push({ $or: ['name', 'email', 'phone', 'businessName'].map((field) => ({ [field]: pattern })) });
+  }
+  const filter = { $and: filters };
+  const total = await collection.countDocuments(filter as never);
+  const docs = await collection.find(filter as never)
+    .sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).toArray() as Doc[];
+  return {
+    items: docs.map(mapSoftLead),
+    total,
+    page,
+    limit,
+    pages: Math.max(1, Math.ceil(total / limit)),
+    stats: {
+      total: statsTotal,
+      converted: statsConverted,
+      conversionRate: statsTotal ? Math.round((statsConverted / statsTotal) * 1000) / 10 : 0,
+    },
+  };
+}
+
+export async function createSoftLead(db: Db, input: Doc, actor: ActorInput) {
+  const { agentId, subAgentId } = resolveAssignees(input, actor);
+  assertAssignmentInScope(actor, agentId, subAgentId, 'soft leads');
+  await assertAssignedPartner(db, agentId, subAgentId);
+  const now = new Date();
+  const doc = {
+    name: text(input.name),
+    email: text(input.email).toLowerCase(),
+    phone: text(input.phone),
+    businessName: text(input.businessName),
+    source: text(input.source) || 'manual',
+    note: text(input.note),
+    status: 'open',
+    convertedLeadId: null,
+    assignedAgentId: agentId,
+    assignedSubAgentId: subAgentId,
+    ownerId: subAgentId || agentId,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const result = await db.collection('crm_soft_leads').insertOne(doc as never);
+  await recordAudit(db, actor, 'soft_lead_created', `soft_lead:${result.insertedId}`, {});
+  return mapSoftLead(await getSoftLeadDoc(db, String(result.insertedId), actor));
+}
+
+export async function convertSoftLead(db: Db, id: string, actor: ActorInput) {
+  const softLead = await getSoftLeadDoc(db, id, actor);
+  if (softLead.status === 'converted' || softLead.convertedLeadId) {
+    throw error(409, 'ALREADY_CONVERTED', 'This soft lead has already been converted to a lead.');
+  }
+  const split = splitName(text(softLead.name));
+  const lead = await createLead(db, {
+    firstName: split.firstName,
+    lastName: split.lastName,
+    name: text(softLead.name),
+    businessName: text(softLead.businessName),
+    // A phone-only soft lead converts with an empty email; the lead can be
+    // completed later. (Direct lead creation still requires a valid email.)
+    email: text(softLead.email),
+    phone: text(softLead.phone),
+    notes: text(softLead.note),
+    source: 'manual',
+    // A Sub-Agent's scope contains only itself, so passing the parent Agent
+    // id would fail the assignment guard (same as direct lead creation);
+    // the Agent still sees the lead through assignedSubAgentId.
+    assignedAgentId: actor.role === 'sub_agent' ? undefined : (softLead.assignedAgentId || undefined),
+    assignedSubAgentId: softLead.assignedSubAgentId || undefined,
+  }, actor);
+  const now = new Date();
+  await db.collection('crm_leads').updateOne(
+    { _id: objectId(lead.id) } as never,
+    { $set: { softLeadId: id } } as never,
+  );
+  await db.collection('crm_soft_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { status: 'converted', convertedLeadId: lead.id, convertedAt: now, updatedAt: now } } as never,
+  );
+  await recordAudit(db, actor, 'soft_lead_converted', `soft_lead:${id}`, { leadId: lead.id });
+  return lead;
+}
+
+export async function deleteSoftLead(db: Db, id: string, actor: ActorInput) {
+  await getSoftLeadDoc(db, id, actor);
+  const now = new Date();
+  await db.collection('crm_soft_leads').updateOne(
+    { _id: objectId(id) } as never,
+    { $set: { deletedAt: now, updatedAt: now } } as never,
+  );
+  await recordAudit(db, actor, 'soft_lead_deleted', `soft_lead:${id}`, {});
+  return { ok: true };
+}
+
+// ---------------------------------------------------------------------------
+// Today: follow-ups due, overdue project tasks, stale leads. All scoped to
+// the caller's network (Super Admin sees everything). Counts are complete;
+// item lists are capped at 50, soonest/oldest first.
+// ---------------------------------------------------------------------------
+const TODAY_ITEM_LIMIT = 50;
+const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
+
+function validDate(value: unknown): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(String(value));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+async function scopedProjects(db: Db, actor: ActorInput): Promise<Doc[]> {
+  const scope = actor.dataScope ?? null;
+  const filters: Doc[] = [{ ...NOT_DELETED }];
+  if (scope) filters.push(scopeFilter(scope));
+  return db.collection('crm_projects').find({ $and: filters } as never)
+    .sort({ updatedAt: -1 }).limit(2000).toArray() as Promise<Doc[]>;
+}
+
+async function openTasksDueBy(db: Db, actor: ActorInput, dueBy: Date): Promise<Array<{ task: Doc; project: Doc }>> {
+  const projects = await scopedProjects(db, actor);
+  if (!projects.length) return [];
+  const byId = new Map(projects.map((project) => [String(project._id), project]));
+  const tasks = await db.collection('crm_tasks')
+    .find({ projectId: { $in: [...byId.keys()] }, dueDate: { $lte: dueBy } } as never)
+    .sort({ dueDate: 1 }).limit(2000).toArray() as Doc[];
+  return tasks
+    .filter((task) => !task.deletedAt && task.status !== 'done' && validDate(task.dueDate))
+    .map((task) => ({ task, project: byId.get(String(task.projectId))! }))
+    .filter((entry) => entry.project);
+}
+
+export async function getCrmToday(db: Db, actor: ActorInput): Promise<CrmToday> {
+  const scope = actor.dataScope ?? null;
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - STALE_AFTER_MS);
+  const leads = db.collection('crm_leads');
+  const scopedLeadFilters = (): Doc[] => {
+    const filters: Doc[] = [{ ...NOT_DELETED }];
+    if (scope) filters.push(scopeFilter(scope));
+    return filters;
+  };
+  const [followUpDocs, staleDocs, overdue] = await Promise.all([
+    leads.find({
+      $and: [...scopedLeadFilters(), { nextFollowUpAt: { $lte: now } }, { status: { $in: ACTIVE_STAGE_STORAGE_VALUES } }],
+    } as never).sort({ nextFollowUpAt: 1 }).limit(2000).toArray() as Promise<Doc[]>,
+    leads.find({
+      $and: [
+        ...scopedLeadFilters(),
+        { status: { $in: ACTIVE_STAGE_STORAGE_VALUES } },
+        {
+          $or: [
+            { lastActivityAt: { $lte: staleBefore } },
+            { lastActivityAt: { $exists: false }, updatedAt: { $lte: staleBefore } },
+            { lastActivityAt: null, updatedAt: { $lte: staleBefore } },
+          ],
+        },
+      ],
+    } as never).sort({ lastActivityAt: 1 }).limit(2000).toArray() as Promise<Doc[]>,
+    openTasksDueBy(db, actor, now),
+  ]);
+  // $lte on a date also matches null/missing in MongoDB type order, so the
+  // exact due/stale checks are re-applied here on real dates.
+  const followUps = followUpDocs.filter((doc) => {
+    const due = validDate(doc.nextFollowUpAt);
+    return due && due.getTime() <= now.getTime();
+  });
+  const stale = staleDocs
+    .map((doc) => ({ doc, lastActivity: validDate(doc.lastActivityAt) || validDate(doc.updatedAt) || validDate(doc.createdAt) }))
+    .filter((entry) => entry.lastActivity && entry.lastActivity.getTime() < staleBefore.getTime())
+    .sort((a, b) => a.lastActivity!.getTime() - b.lastActivity!.getTime());
+  const overdueTasks = overdue.filter(({ task }) => validDate(task.dueDate)!.getTime() < now.getTime());
+  return {
+    followUpsDue: {
+      count: followUps.length,
+      items: followUps.slice(0, TODAY_ITEM_LIMIT).map((doc) => ({
+        id: String(doc._id),
+        name: leadDisplayName(doc),
+        businessName: leadBusinessName(doc),
+        stage: normalizeLeadStage(doc.status) || 'new',
+        nextFollowUpAt: validDate(doc.nextFollowUpAt)!.toISOString(),
+      })),
+    },
+    overdueTasks: {
+      count: overdueTasks.length,
+      items: overdueTasks.slice(0, TODAY_ITEM_LIMIT).map(({ task, project }) => ({
+        id: String(task._id),
+        projectId: String(task.projectId),
+        projectName: text(project.name),
+        title: text(task.title),
+        dueDate: validDate(task.dueDate)!.toISOString(),
+        status: ['todo', 'in_progress', 'blocked', 'done'].includes(task.status) ? task.status : 'todo',
+      })),
+    },
+    staleLeads: {
+      count: stale.length,
+      items: stale.slice(0, TODAY_ITEM_LIMIT).map(({ doc, lastActivity }) => ({
+        id: String(doc._id),
+        name: leadDisplayName(doc),
+        businessName: leadBusinessName(doc),
+        stage: normalizeLeadStage(doc.status) || 'new',
+        lastActivityAt: lastActivity!.toISOString(),
+      })),
+    },
+  };
 }
 
 export async function listClients(db: Db, query: CrmListQuery, actor: ActorInput) {
@@ -553,11 +1070,12 @@ export async function getClientDetail(db: Db, id: string, actor: ActorInput) {
   const scopedProposals = (proposals as Doc[]).filter((p) => !p.deletedAt && isVisible(p, actor));
   const leads = await db.collection('crm_leads').find({ email: client.email } as never).sort({ updatedAt: -1 }).toArray();
   const scopedLeads = (leads as Doc[]).filter((l) => !l.deletedAt && isVisible(l, actor));
+  const withProposal = await proposalLeadIds(db, scopedLeads.map((l) => String(l._id)));
   return {
     client,
     projects: scopedProjects.map((p: Doc) => mapProject(p as Doc)),
     proposals: scopedProposals.map(mapProposal),
-    leads: scopedLeads.map((l: Doc) => mapLead(l as Doc)),
+    leads: scopedLeads.map((l: Doc) => mapLead(l as Doc, [], withProposal.has(String(l._id)))),
   };
 }
 
@@ -641,7 +1159,7 @@ export async function listServices(db: Db, query: CrmListQuery) {
   const { page, limit, skip } = pagination(query);
   const filters: Doc[] = [{ ...NOT_DELETED }];
   if (query.status === 'active' || query.status === 'inactive') filters.push({ status: query.status });
-  const q = text(query.q);
+  const q = text(query.q) || text(query.search);
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i');
     filters.push({ $or: [{ name: pattern }, { category: pattern }, { description: pattern }] });
@@ -1008,52 +1526,100 @@ export async function getCrmOverview(db: Db, actor: ActorInput): Promise<CrmOver
   const projects = db.collection('crm_projects');
   const monthStart = new Date();
   monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0);
-  const soon = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const now = new Date();
+  const soon = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 59, 999);
+  const scoped = (extra: Doc = {}): Doc => ({ ...scopeFilter(scope), ...extra, deletedAt: { $exists: false } });
+  const convertedFilter: Doc = {
+    $and: [
+      ...(scope ? [scopeFilter(scope)] : []),
+      {
+        $or: [
+          { status: { $in: ['project_started', 'in_delivery', 'won'] } },
+          { convertedClientId: { $exists: true, $ne: null } },
+        ],
+      },
+      { ...NOT_DELETED },
+    ],
+  };
   const [
-    totalLeads, newThisMonth, openLeads, wonLeads, lostLeads, followUpsDue,
+    totalLeads, newThisMonth, openLeads, wonLeads, lostLeads, convertedLeads,
     totalClients, activeClients, inactiveClients,
     totalProjects, activeProjects, completedProjects, overdueProjects,
-    pipelineDocs, followUpDocs,
+    pipelineDocs, followUpDocs, recentLeadDocs, dueTasks,
   ] = await Promise.all([
-    leads.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), createdAt: { $gte: monthStart }, deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), status: { $in: ['new', 'contacted', 'qualified', 'proposal'] }, deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), status: 'won', deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), status: 'lost', deletedAt: { $exists: false } } as never),
-    leads.countDocuments({ ...scopeFilter(scope), nextFollowUpAt: { $lte: soon }, status: { $in: ['new', 'contacted', 'qualified', 'proposal'] }, deletedAt: { $exists: false } } as never),
-    clients.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
-    clients.countDocuments({ ...scopeFilter(scope), status: 'active', deletedAt: { $exists: false } } as never),
-    clients.countDocuments({ ...scopeFilter(scope), status: 'inactive', deletedAt: { $exists: false } } as never),
-    projects.countDocuments({ ...scopeFilter(scope), deletedAt: { $exists: false } } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: 'active', deletedAt: { $exists: false } } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: 'completed', deletedAt: { $exists: false } } as never),
-    projects.countDocuments({ ...scopeFilter(scope), status: { $in: ['planning', 'active', 'on_hold'] }, endDate: { $lte: new Date() }, deletedAt: { $exists: false } } as never),
+    leads.countDocuments(scoped() as never),
+    leads.countDocuments(scoped({ createdAt: { $gte: monthStart } }) as never),
+    leads.countDocuments(scoped({ status: { $in: ACTIVE_STAGE_STORAGE_VALUES } }) as never),
+    leads.countDocuments(scoped({ status: { $in: ['project_started', 'in_delivery', 'won'] } }) as never),
+    leads.countDocuments(scoped({ status: 'lost' }) as never),
+    leads.countDocuments(convertedFilter as never),
+    clients.countDocuments(scoped() as never),
+    clients.countDocuments(scoped({ status: 'active' }) as never),
+    clients.countDocuments(scoped({ status: 'inactive' }) as never),
+    projects.countDocuments(scoped() as never),
+    projects.countDocuments(scoped({ status: 'active' }) as never),
+    projects.countDocuments(scoped({ status: 'completed' }) as never),
+    projects.countDocuments(scoped({ status: { $in: ['planning', 'active', 'on_hold'] }, endDate: { $lte: now } }) as never),
     leads.aggregate([
       { $match: { ...(scope ? { $or: scopeFilter(scope).$or } : {}), deletedAt: { $exists: false } } },
-      { $group: { _id: '$status', count: { $sum: 1 }, value: { $sum: { $ifNull: ['$estimatedValue', 0] } } } },
+      { $group: { _id: '$status', count: { $sum: 1 }, value: { $sum: { $ifNull: ['$estimatedBudget', { $ifNull: ['$estimatedValue', 0] }] } } } },
     ] as never[]).toArray(),
-    leads.find({
-      ...scopeFilter(scope),
+    leads.find(scoped({
       nextFollowUpAt: { $lte: soon },
-      status: { $in: ['new', 'contacted', 'qualified', 'proposal'] },
-      deletedAt: { $exists: false },
-    } as never).sort({ nextFollowUpAt: 1 }).limit(5).toArray(),
+      status: { $in: ACTIVE_STAGE_STORAGE_VALUES },
+    }) as never).sort({ nextFollowUpAt: 1 }).limit(2000).toArray(),
+    leads.find(scoped() as never).sort({ createdAt: -1 }).limit(5).toArray(),
+    openTasksDueBy(db, actor, endOfToday),
   ]);
-  const byStage = new Map((pipelineDocs as Doc[]).map((item) => [String(item._id), item]));
+  // Legacy stored stages (proposal/won) fold into their Phase 1 stage.
+  const byStage = new Map<PipelineStage, { count: number; value: number }>();
+  for (const item of pipelineDocs as Doc[]) {
+    const stage = normalizeLeadStage(item._id);
+    if (!stage) continue;
+    const entry = byStage.get(stage) || { count: 0, value: 0 };
+    entry.count += Number(item.count || 0);
+    entry.value += num(item.value);
+    byStage.set(stage, entry);
+  }
+  // $lte on a date also matches null nextFollowUpAt; keep real dates only.
+  const followUps = (followUpDocs as Doc[]).filter((doc) => {
+    const due = validDate(doc.nextFollowUpAt);
+    return due && due.getTime() <= soon.getTime();
+  });
+  const overdueTaskCount = dueTasks.filter(({ task }) => validDate(task.dueDate)!.getTime() < now.getTime()).length;
   return {
-    leads: { total: totalLeads, newThisMonth, open: openLeads, won: wonLeads, lost: lostLeads, followUpsDue },
+    leads: {
+      total: totalLeads,
+      newThisMonth,
+      open: openLeads,
+      won: wonLeads,
+      lost: lostLeads,
+      followUpsDue: followUps.length,
+      converted: convertedLeads,
+      conversionRate: totalLeads ? Math.round((convertedLeads / totalLeads) * 1000) / 10 : 0,
+    },
     clients: { total: totalClients, active: activeClients, inactive: inactiveClients },
     projects: { total: totalProjects, active: activeProjects, completed: completedProjects, overdue: overdueProjects },
+    tasks: { due: dueTasks.length, overdue: overdueTaskCount },
+    recentLeads: (recentLeadDocs as Doc[]).map((doc) => ({
+      id: String(doc._id),
+      name: leadDisplayName(doc),
+      businessName: leadBusinessName(doc),
+      stage: normalizeLeadStage(doc.status) || 'new',
+      createdAt: iso(doc.createdAt) || new Date(0).toISOString(),
+    })),
     pipeline: PIPELINE_STAGES.map((stage) => ({
       stage,
       label: PIPELINE_STAGE_LABELS[stage],
-      count: Number((byStage.get(stage) as Doc | undefined)?.count || 0),
-      value: num((byStage.get(stage) as Doc | undefined)?.value),
+      count: byStage.get(stage)?.count || 0,
+      value: byStage.get(stage)?.value || 0,
     })),
-    upcomingFollowUps: (followUpDocs as Doc[]).map((doc) => ({
+    upcomingFollowUps: followUps.slice(0, 5).map((doc) => ({
       id: String(doc._id),
-      name: text(doc.name),
-      nextFollowUpAt: iso(doc.nextFollowUpAt) || new Date(0).toISOString(),
+      name: leadDisplayName(doc),
+      nextFollowUpAt: validDate(doc.nextFollowUpAt)!.toISOString(),
       assignedAgentId: doc.assignedAgentId ? String(doc.assignedAgentId) : null,
       assignedSubAgentId: doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null,
     })),

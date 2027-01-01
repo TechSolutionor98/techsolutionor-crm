@@ -4,6 +4,20 @@ import type { PermissionMatrix } from './rbac.js';
 export type PartnerRole = 'agent' | 'sub_agent';
 export type PartnerStatus = 'pending_activation' | 'active' | 'suspended' | 'disabled';
 
+// Referral compensation model stored on every partner account.
+// commissionPercent is 0-100 (default 50); its meaning depends on the model.
+export const COMPENSATION_MODELS = ['revenue_share', 'flat_fee', 'basis_points', 'hybrid'] as const;
+export type CompensationModel = (typeof COMPENSATION_MODELS)[number];
+
+export interface PartnerReferral {
+  code: string;
+  referralCode: string;
+  clientPath: string;
+  subAgentPath: string;
+  compensationModel: CompensationModel;
+  commissionPercent: number;
+}
+
 export interface PartnerProfile {
   id: string;
   name: string;
@@ -11,6 +25,9 @@ export interface PartnerProfile {
   role: PartnerRole;
   status: PartnerStatus;
   accountReference?: string;
+  referralCode?: string | null;
+  compensationModel?: CompensationModel;
+  commissionPercent?: number;
   parentAgent?: { id: string; name: string; reference: string } | null;
   permissions: PermissionMatrix;
 }
@@ -21,6 +38,9 @@ export interface PartnerSubAgent {
   name: string;
   email: string;
   status: PartnerStatus;
+  referralCode?: string | null;
+  compensationModel?: CompensationModel;
+  commissionPercent?: number;
   createdAt?: string | null;
   permissions?: PermissionMatrix;
 }

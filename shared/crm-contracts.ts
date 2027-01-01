@@ -4,15 +4,49 @@
 export const LEAD_SOURCES = ['website', 'referral', 'campaign', 'manual', 'other'] as const;
 export type LeadSource = (typeof LEAD_SOURCES)[number];
 
-export const LEAD_STATUSES = ['new', 'contacted', 'qualified', 'proposal', 'won', 'lost'] as const;
+// Phase 1 pipeline: 15 stages. LeadStatus and PipelineStage are the same set;
+// a lead's `status` and `stage` fields always carry the same value.
+export const LEAD_STATUSES = [
+  'new', 'contacted', 'qualified', 'proposal_sent', 'negotiating', 'contract_pending',
+  'kickoff', 'docs_received', 'under_review', 'approved', 'project_started', 'in_delivery',
+  'lost', 'rejected', 'dormant',
+] as const;
 export type LeadStatus = (typeof LEAD_STATUSES)[number];
 
-export const PIPELINE_STAGES = ['new', 'contacted', 'qualified', 'proposal', 'won', 'lost'] as const;
-export type PipelineStage = (typeof PIPELINE_STAGES)[number];
+export const PIPELINE_STAGES = LEAD_STATUSES;
+export type PipelineStage = LeadStatus;
 
 export const PIPELINE_STAGE_LABELS: Record<PipelineStage, string> = {
-  new: 'New', contacted: 'Contacted', qualified: 'Qualified', proposal: 'Proposal', won: 'Won', lost: 'Lost',
+  new: 'New', contacted: 'Contacted', qualified: 'Qualified', proposal_sent: 'Proposal Sent',
+  negotiating: 'Negotiating', contract_pending: 'Contract Pending', kickoff: 'Kickoff',
+  docs_received: 'Docs Received', under_review: 'Under Review', approved: 'Approved',
+  project_started: 'Project Started', in_delivery: 'In Delivery', lost: 'Lost',
+  rejected: 'Rejected', dormant: 'Dormant',
 };
+
+// Pre-Phase-1 stage values still present in stored documents. They are mapped
+// on read and accepted (then stored mapped) on stage change / create / update:
+//   proposal -> proposal_sent, won -> project_started.
+export const LEGACY_LEAD_STAGE_MAP = { proposal: 'proposal_sent', won: 'project_started' } as const;
+export type LegacyLeadStage = keyof typeof LEGACY_LEAD_STAGE_MAP;
+
+export function normalizeLeadStage(value: unknown): PipelineStage | null {
+  if (typeof value !== 'string') return null;
+  if ((PIPELINE_STAGES as readonly string[]).includes(value)) return value as PipelineStage;
+  if (value in LEGACY_LEAD_STAGE_MAP) return LEGACY_LEAD_STAGE_MAP[value as LegacyLeadStage];
+  return null;
+}
+
+export const SERVICE_INTERESTS = [
+  'Web Development', 'Mobile Apps', 'UI/UX Design', 'Digital Marketing', 'SEO', 'Branding',
+] as const;
+export type ServiceInterest = (typeof SERVICE_INTERESTS)[number];
+
+// Derived relationship (backend rule, documented in crm-service mapLead):
+//   client   - convertedClientId set, or stage project_started / in_delivery
+//   prospect - stage proposal_sent..approved, or a proposal exists for the lead
+//   lead     - everything else
+export type LeadRelationship = 'lead' | 'prospect' | 'client';
 
 export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
@@ -37,22 +71,69 @@ export interface LeadContact {
 export interface Lead {
   id: string;
   reference: string;
+  // Legacy aliases, always populated: name = "firstName lastName",
+  // company = businessName, estimatedValue = estimatedBudget, status = stage.
   name: string;
+  firstName: string;
+  lastName: string;
   email: string;
   phone: string;
   company: string;
+  businessName: string;
+  website: string;
   country: string;
   source: LeadSource;
   status: LeadStatus;
+  stage: PipelineStage;
+  serviceInterest: string[];
+  relationship: LeadRelationship;
   assignedAgentId: string | null;
   assignedSubAgentId: string | null;
   estimatedValue: number;
+  estimatedBudget: number;
   currency: string;
   notes: string;
   nextFollowUpAt: string | null;
+  lastActivityAt: string;
+  referralCode?: string | null;
+  convertedClientId?: string | null;
   createdAt: string;
   updatedAt: string;
   activity: LeadActivity[];
+}
+
+export type SoftLeadStatus = 'open' | 'converted';
+
+export interface SoftLead {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  businessName: string;
+  source: string;
+  note: string;
+  status: SoftLeadStatus;
+  convertedLeadId: string | null;
+  assignedAgentId: string | null;
+  assignedSubAgentId: string | null;
+  ownerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CrmToday {
+  followUpsDue: {
+    count: number;
+    items: Array<{ id: string; name: string; businessName: string; stage: PipelineStage; nextFollowUpAt: string }>;
+  };
+  overdueTasks: {
+    count: number;
+    items: Array<{ id: string; projectId: string; projectName: string; title: string; dueDate: string; status: TaskStatus }>;
+  };
+  staleLeads: {
+    count: number;
+    items: Array<{ id: string; name: string; businessName: string; stage: PipelineStage; lastActivityAt: string }>;
+  };
 }
 
 export interface LeadActivity {
@@ -101,9 +182,19 @@ export interface PipelineStageSummary {
 }
 
 export interface CrmOverview {
-  leads: { total: number; newThisMonth: number; open: number; won: number; lost: number; followUpsDue: number };
+  // converted: stage project_started/in_delivery (incl. legacy won) or
+  // convertedClientId set. conversionRate is a percentage (0-100, 1 decimal).
+  // won is kept as the legacy alias of the project_started/in_delivery count.
+  leads: {
+    total: number; newThisMonth: number; open: number; won: number; lost: number;
+    followUpsDue: number; converted: number; conversionRate: number;
+  };
   clients: { total: number; active: number; inactive: number };
   projects: { total: number; active: number; completed: number; overdue: number };
+  // due: open tasks due on/before end of today (includes overdue);
+  // overdue: open tasks with dueDate before now. Scoped like projects.
+  tasks: { due: number; overdue: number };
+  recentLeads: Array<{ id: string; name: string; businessName: string; stage: PipelineStage; createdAt: string }>;
   pipeline: PipelineStageSummary[];
   upcomingFollowUps: Array<{ id: string; name: string; nextFollowUpAt: string; assignedAgentId: string | null; assignedSubAgentId: string | null }>;
 }

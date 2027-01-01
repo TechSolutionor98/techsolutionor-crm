@@ -41,6 +41,9 @@ const INDEXES: IndexDef[] = [
   ['partner_accounts', { accountReference: 1 }, { unique: true, sparse: true, name: 'partnership_account_reference_unique' }],
   ['partner_accounts', { applicationId: 1 }, { unique: true, sparse: true, name: 'partnership_account_application_unique' }],
   ['partner_accounts', { parentAgentId: 1, status: 1, createdAt: -1 }, { name: 'partnership_account_parent_status' }],
+  // Phase 1 referral codes: unique when present; legacy accounts without a
+  // code are backfilled on read (GET /api/partner/referral and /me).
+  ['partner_accounts', { referralCode: 1 }, { unique: true, sparse: true, name: 'partnership_account_referral_code_unique' }],
 
   // Activation invitations (frontend/lib/db.ts)
   ['activation_invitations', { tokenHash: 1 }, { unique: true, name: 'partnership_invitation_token_unique' }],
@@ -79,6 +82,16 @@ const INDEXES: IndexDef[] = [
   ['crm_tasks', { projectId: 1, status: 1, createdAt: 1 }, { name: 'crm_tasks_project_status' }],
   ['crm_tasks', { assigneeId: 1, status: 1 }, { name: 'crm_tasks_assignee_status' }],
   ['crm_lead_activity', { leadId: 1, createdAt: -1 }, { name: 'crm_lead_activity_lead_date' }],
+  // Phase 1: Today (follow-ups due / stale leads), referral attribution and
+  // soft leads. Backend-only collections/fields; not mirrored in the
+  // frontend index list.
+  ['crm_leads', { nextFollowUpAt: 1, status: 1 }, { name: 'crm_leads_follow_up_due' }],
+  ['crm_leads', { lastActivityAt: 1, status: 1 }, { name: 'crm_leads_last_activity' }],
+  ['crm_leads', { referralCode: 1, createdAt: -1 }, { name: 'crm_leads_referral_code' }],
+  ['crm_soft_leads', { ownerId: 1, status: 1, createdAt: -1 }, { name: 'crm_soft_leads_owner_status' }],
+  ['crm_soft_leads', { assignedAgentId: 1, status: 1, createdAt: -1 }, { name: 'crm_soft_leads_assigned_agent_status' }],
+  ['crm_soft_leads', { assignedSubAgentId: 1, status: 1, createdAt: -1 }, { name: 'crm_soft_leads_assigned_sub_agent_status' }],
+  ['crm_soft_leads', { status: 1, createdAt: -1 }, { name: 'crm_soft_leads_status_created' }],
   ['crm_project_activity', { projectId: 1, createdAt: -1 }, { name: 'crm_project_activity_project_date' }],
 ];
 

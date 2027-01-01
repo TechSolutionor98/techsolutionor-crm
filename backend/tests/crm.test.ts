@@ -130,12 +130,12 @@ describe('CRM Leads & Clients (mock DB)', () => {
     expect(overview.body.data.upcomingFollowUps).toHaveLength(1);
   });
 
-  it('converts a lead into a client and marks the lead won', async () => {
+  it('converts a lead into a client and marks the lead project_started', async () => {
     const agent = await agentCookie();
     const created = await request(app).post('/api/crm/leads').set('Cookie', agent).send(leadInput);
     const converted = await request(app).post(`/api/crm/leads/${created.body.data.id}/convert`).set('Cookie', agent);
     expect(converted.status).toBe(201);
-    expect(converted.body.data.lead.status).toBe('won');
+    expect(converted.body.data.lead.status).toBe('project_started');
     expect(converted.body.data.client.email).toBe('lead@example.com');
     expect(db.collection('crm_clients').docs).toHaveLength(1);
     expect(db.collection('activation_invitations').docs).toHaveLength(0);
@@ -327,6 +327,6 @@ describe('CRM Projects, Tasks, Milestones, Proposals (mock DB)', () => {
     expect(overview.status).toBe(200);
     expect(overview.body.data.leads.total).toBe(1);
     expect(overview.body.data.clients.total).toBe(1);
-    expect(overview.body.data.pipeline).toHaveLength(6);
+    expect(overview.body.data.pipeline).toHaveLength(15);
   });
 });
