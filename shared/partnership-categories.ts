@@ -35,7 +35,27 @@ export const ALL_PARTNERSHIP_CATEGORY_BY_ID = {
 } as Record<AnyPartnershipCategoryId, { id: string; model: string; title: string }>;
 
 export const CATEGORY_FIELD_IDS: Record<string, string[]> = {
-  'agents-and-companies': ['businessDevelopmentExperience', 'existingClientNetwork', 'targetIndustries', 'targetMarkets', 'servicesOfInterest', 'expectedReferralOpportunities', 'additionalInformation'],
+  // Agents & Companies: the upgraded multi-step application fields plus the
+  // legacy field ids, which stay readable for historical records.
+  'agents-and-companies': [
+    'city', 'stateRegion', 'businessAddress', 'occupation', 'profileUrl',
+    'companyName', 'businessType', 'companySize', 'representativeName', 'representativeDesignation',
+    'website', 'yearEstablished', 'registrationNumber',
+    'motivation', 'professionalBackground', 'salesExperience', 'referralExperience', 'currentIndustry',
+    'clientNetwork', 'previousPartnerships', 'technologySalesExperience', 'portfolioUrl',
+    'servicesOfInterest', 'targetIndustries', 'geographicRegions', 'expectedMonthlyReferrals',
+    'expectedAnnualClients', 'acquisitionMethods', 'marketingChannels', 'crmTools', 'referralModel',
+    'additionalBusinessPlans',
+    'managesSalesReps', 'representativeCount', 'hasSubAgentNetwork', 'subAgentCount',
+    'interestedInSubAgentNetwork',
+    'reference1Name', 'reference1Company', 'reference1Contact',
+    'reference2Name', 'reference2Company', 'reference2Contact',
+    'reference3Name', 'reference3Company', 'reference3Contact',
+    'clientReferences',
+    // Legacy Agents & Companies field ids (historical records).
+    'businessDevelopmentExperience', 'existingClientNetwork', 'targetMarkets',
+    'expectedReferralOpportunities', 'additionalInformation',
+  ],
   'software-builders': ['technicalExpertise', 'technologyStack', 'developmentTeamSize', 'existingProducts', 'collaborationAreas', 'preferredEngineeringModel', 'additionalEngineeringInformation'],
   'product-api-integration': ['productOrPlatform', 'technicalExpertise', 'technologyStack', 'existingPlatforms', 'integrationRequirements', 'apiDocumentationUrl', 'preferredTechnicalCollaboration', 'additionalTechnicalInformation'],
   'agency-partnerships': ['servicesRequired', 'existingClientBase', 'currentDevelopmentCapabilities', 'preferredCollaborationModel', 'typicalProjectRequirements', 'expectedProjectOpportunities', 'additionalRequirements'],

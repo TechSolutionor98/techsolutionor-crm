@@ -309,6 +309,96 @@ describe('Website-to-CRM integration (mock DB, isolated)', () => {
     expect(doc.bankDetails.iban).toBe('');
     expect(doc.categoryData).toEqual({ existingClientNetwork: 'Regional agencies' });
   });
+  it('accepts the upgraded Agents & Companies payload and rejects unknown category fields', async () => {
+    const makePayload = (categoryData: Record<string, string>, applicantType: 'individual' | 'company') => {
+      const sourceApplicationId = randomBytes(12).toString('hex');
+      const submittedAt = new Date().toISOString();
+      return {
+        sourceApplicationId,
+        applicationReference: 'TSW-' + sourceApplicationId.toUpperCase(),
+        applicantType,
+        categoryId: 'agents-and-companies',
+        partnerModel: 'Agents & Companies',
+        fullName: 'Agent Applicant',
+        email: 'agent.applicant@example.test',
+        phone: '+92 300 0000000',
+        country: 'Pakistan',
+        submittedAt,
+        emailVerified: true,
+        emailVerifiedAt: submittedAt,
+        website: applicantType === 'company' ? 'https://agent.example.test' : '',
+        ...(applicantType === 'company'
+          ? { companyName: 'Agent Partners Ltd', jobTitle: 'Director', companyProfile: { city: 'Karachi', businessType: 'Agency', companySize: '11-50 people', representativeName: 'Agent Applicant', representativeDesignation: 'Director', yearEstablished: '2018' } }
+          : { individualProfile: { city: 'Karachi', occupation: 'Sales consultant', professionalProfile: 'https://www.linkedin.com/in/agent', preferredBusinessMarket: 'Retail & E-commerce' } }),
+        acknowledgements: { acceptsTerms: true, confirmsAuthority: true, acceptsPrivacy: true },
+        electronicSignature: { method: 'drawn-signature', imageDataUrl: PNG, signedAt: submittedAt },
+        categoryData,
+        bankDetails: { bankName: 'Test Bank', accountHolder: 'Agent Applicant', accountNumber: '0011223344', iban: '', swift: '', bankCountry: 'Pakistan', currency: 'PKR' },
+      };
+    };
+    const postPayload = async (payload: Record<string, unknown>) => {
+      const iv = randomBytes(12);
+      const cipher = createCipheriv('aes-256-gcm', wireKey, iv);
+      const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+      const raw = Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
+      const timestamp = String(Date.now());
+      const nonce = freshNonce();
+      const signature = createHmac('sha256', key).update(timestamp + '.' + nonce + '.').update(raw).digest('hex');
+      return request(app)
+        .post('/api/integrations/partnership/applications')
+        .set('content-type', 'application/octet-stream')
+        .set('x-partnership-timestamp', timestamp)
+        .set('x-partnership-nonce', nonce)
+        .set('x-partnership-signature', signature)
+        .send(raw);
+    };
+
+    const upgraded = makePayload({
+      city: 'Karachi', stateRegion: 'Sindh', occupation: 'Sales consultant', profileUrl: 'https://www.linkedin.com/in/agent',
+      motivation: 'My client network needs reliable technology delivery.',
+      professionalBackground: 'Ten years of B2B technology sales across Pakistan.',
+      servicesOfInterest: 'Web Development, Lead Generation',
+      targetIndustries: 'Retail & E-commerce, Healthcare',
+      geographicRegions: 'Pakistan, Middle East',
+      acquisitionMethods: 'Direct outreach, Referrals from existing clients',
+      expectedMonthlyReferrals: '3-5', expectedAnnualClients: '6-15',
+      referralModel: 'Direct client referrals', crmTools: 'HubSpot',
+      managesSalesReps: 'Yes', representativeCount: '4',
+      hasSubAgentNetwork: 'No', interestedInSubAgentNetwork: 'Not sure yet',
+      reference1Name: 'Ali Raza', reference1Company: 'Raza Traders', reference1Contact: 'ali@raza.example.test',
+      clientReferences: 'Retail client project 2023',
+    }, 'individual');
+    const upgradedRes = await postPayload(upgraded);
+    expect(upgradedRes.status).toBe(201);
+    expect(db.collection('partner_applications').docs).toHaveLength(1);
+    expect(db.collection('partner_applications').docs[0].categoryData.servicesOfInterest).toBe('Web Development, Lead Generation');
+    expect(db.collection('partner_applications').docs[0].categoryData.reference1Name).toBe('Ali Raza');
+
+    db.collection('partner_applications').docs.length = 0;
+    db.collection('partnership_integration_nonces').docs.length = 0;
+    db.collection('partnership_integration_rate_limits').docs.length = 0;
+
+    const legacy = makePayload({
+      businessDevelopmentExperience: 'Legacy value',
+      existingClientNetwork: 'Regional agencies',
+      targetIndustries: 'Retail',
+      targetMarkets: 'Pakistan',
+      servicesOfInterest: 'Web Development',
+      expectedReferralOpportunities: '2-3',
+      additionalInformation: 'Legacy note',
+    }, 'company');
+    const legacyRes = await postPayload(legacy);
+    expect(legacyRes.status).toBe(201);
+
+    db.collection('partner_applications').docs.length = 0;
+    db.collection('partnership_integration_nonces').docs.length = 0;
+    db.collection('partnership_integration_rate_limits').docs.length = 0;
+
+    const unexpected = makePayload({ motivation: 'x', unknownField: 'should be rejected' }, 'individual');
+    const unexpectedRes = await postPayload(unexpected);
+    expect(unexpectedRes.status).toBe(400);
+  });
+
   it('writes audit event for successful delivery', async () => {
     const signed = buildPayload();
     const res = await post(signed);

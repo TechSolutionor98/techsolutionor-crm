@@ -11,7 +11,9 @@ import { ALL_CATEGORY_OPTIONS } from '@/lib/partnership-domain/categories';
 import Toast from './Toast';
 import { useToast } from '@/lib/use-toast';
 
-type Application = { id: string; reference: string; applicantName: string; companyName: string; applicantType: string; email: string; phone: string; category: string; categoryLabel: string; status: string; statusLabel: string; submittedAt: string | null; country: string; website: string; address: string; businessDescription: string; partnerExperience: string; expectedVolume: string; payoutInfo?: { method: string; accountName: string; bankName: string; accountReference: string; country: string }; agreementAccepted: boolean; signatureName: string; signatureDate: string; rejectionReason: string; internalNotes: string };
+type AgentReference = { name: string; company: string; contact: string };
+type AgentProfile = { city: string; stateRegion: string; businessAddress: string; occupation: string; profileUrl: string; companyName: string; businessType: string; companySize: string; representativeName: string; representativeDesignation: string; website: string; yearEstablished: string; registrationNumber: string; motivation: string; professionalBackground: string; salesExperience: string; referralExperience: string; currentIndustry: string; clientNetwork: string; previousPartnerships: string; technologySalesExperience: string; portfolioUrl: string; servicesOfInterest: string; targetIndustries: string; geographicRegions: string; expectedMonthlyReferrals: string; expectedAnnualClients: string; acquisitionMethods: string; marketingChannels: string; crmTools: string; referralModel: string; additionalBusinessPlans: string; managesSalesReps: string; representativeCount: string; hasSubAgentNetwork: string; subAgentCount: string; interestedInSubAgentNetwork: string; references: AgentReference[]; clientReferences: string };
+type Application = { id: string; reference: string; applicantName: string; companyName: string; applicantType: string; email: string; phone: string; category: string; categoryLabel: string; status: string; statusLabel: string; submittedAt: string | null; country: string; website: string; address: string; businessDescription: string; partnerExperience: string; expectedVolume: string; payoutInfo?: { method: string; accountName: string; bankName: string; accountReference: string; country: string }; agreementAccepted: boolean; signatureName: string; signatureDate: string; rejectionReason: string; internalNotes: string; emailVerified?: boolean; emailVerifiedAt?: string; individualProfile?: Record<string, unknown>; companyProfile?: Record<string, unknown>; categoryData?: Record<string, unknown>; agentProfile?: AgentProfile; bankDetails?: { bankName?: string; accountHolder?: string; accountReference?: string; ibanReference?: string; swiftReference?: string; bankCountry?: string; currency?: string } };
 const categories = ALL_CATEGORY_OPTIONS.map((option) => { const [value, ...label] = option.split('|'); return [value, label.join('|')] as const; });
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -34,6 +36,98 @@ function csvCell(value: unknown) {
 function Action({ label, children, onClick, tone = 'neutral', disabled = false }: { label: string; children: ReactNode; onClick: () => void; tone?: 'neutral' | 'green' | 'red'; disabled?: boolean }) {
   const color = tone === 'green' ? 'text-[#1B4E2C] hover:bg-emerald-50' : tone === 'red' ? 'text-rose-700 hover:bg-rose-50' : 'text-slate-600 hover:bg-slate-100';
   return <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={`focus-ring inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white transition-colors disabled:opacity-40 ${color}`}>{children}</button>;
+}
+
+function reviewRow(label: string, value: unknown) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return <div key={label}><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 break-words whitespace-pre-wrap text-sm leading-6 text-slate-900">{text || 'Not provided'}</p></div>;
+}
+
+function reviewList(label: string, value: unknown) {
+  const items = typeof value === 'string' ? value.split(',').map((item) => item.trim()).filter(Boolean) : [];
+  return <div key={label}><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>{items.length ? <ul className="mt-1 flex flex-wrap gap-1.5">{items.map((item) => <li key={item} className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-[#1B4E2C]">{item}</li>)}</ul> : <p className="mt-1 text-sm text-slate-900">Not provided</p>}</div>;
+}
+
+function reviewSection(title: string, children: ReactNode) {
+  return <section className="border-t border-slate-200 pt-4"><h4 className="text-sm font-semibold text-slate-900">{title}</h4><div className="mt-3 grid gap-x-5 gap-y-4 sm:grid-cols-2">{children}</div></section>;
+}
+
+function AgentApplicationReview({ application }: { application: Application }) {
+  const profile = application.agentProfile;
+  if (!profile) return null;
+  const bank = application.bankDetails;
+  return <div className="space-y-5">
+    {reviewSection('Applicant profile', <>
+      {reviewRow('Applicant type', application.applicantType === 'company' ? 'Company' : 'Individual')}
+      {reviewRow('Full name', application.applicantName)}
+      {reviewRow('Email', application.email)}
+      {reviewRow('Email verified', application.emailVerified ? 'Verified' : 'Not verified')}
+      {reviewRow('Phone', application.phone)}
+      {reviewRow('Country', application.country)}
+      {reviewRow('City', profile.city)}
+      {reviewRow('State / region', profile.stateRegion)}
+      {reviewRow('Business address', profile.businessAddress)}
+      {reviewRow('Occupation / business activity', profile.occupation)}
+      {reviewRow('LinkedIn or profile URL', profile.profileUrl)}
+      {application.applicantType === 'company' && <>
+        {reviewRow('Company name', profile.companyName || application.companyName)}
+        {reviewRow('Business type', profile.businessType)}
+        {reviewRow('Company size', profile.companySize)}
+        {reviewRow('Representative', profile.representativeName)}
+        {reviewRow('Designation', profile.representativeDesignation)}
+        {reviewRow('Website', profile.website || application.website)}
+        {reviewRow('Year established', profile.yearEstablished)}
+        {reviewRow('Registration number', profile.registrationNumber)}
+      </>}
+    </>)}
+    {reviewSection('Professional experience', <>
+      {reviewRow('Why partner with Tech Solutionor', profile.motivation)}
+      {reviewRow('Professional background', profile.professionalBackground)}
+      {reviewRow('Sales / business development experience', profile.salesExperience)}
+      {reviewRow('Previous referral experience', profile.referralExperience)}
+      {reviewRow('Current industry', profile.currentIndustry)}
+      {reviewRow('Existing client network', profile.clientNetwork)}
+      {reviewRow('Previous business partnerships', profile.previousPartnerships)}
+      {reviewRow('Experience selling technology services', profile.technologySalesExperience)}
+      {reviewRow('Portfolio URL', profile.portfolioUrl)}
+    </>)}
+    {reviewSection('Sales capabilities', <>
+      {reviewRow('Expected qualified monthly referrals', profile.expectedMonthlyReferrals)}
+      {reviewRow('Expected annual client acquisition', profile.expectedAnnualClients)}
+      {reviewList('Client acquisition methods', profile.acquisitionMethods)}
+      {reviewList('Marketing and distribution channels', profile.marketingChannels)}
+      {reviewRow('Existing CRM tools', profile.crmTools)}
+      {reviewRow('Preferred referral collaboration model', profile.referralModel)}
+    </>)}
+    {reviewSection('Selected services and markets', <>
+      {reviewList('Services interested in promoting', profile.servicesOfInterest)}
+      {reviewList('Target industries', profile.targetIndustries)}
+      {reviewList('Geographic sales regions', profile.geographicRegions)}
+    </>)}
+    {reviewSection('Referral opportunities', <>
+      {reviewRow('Additional business plans', profile.additionalBusinessPlans)}
+    </>)}
+    {reviewSection('Agent network', <>
+      {reviewRow('Manages sales representatives', profile.managesSalesReps)}
+      {reviewRow('Number of representatives', profile.representativeCount)}
+      {reviewRow('Existing Sub-Agent network', profile.hasSubAgentNetwork)}
+      {reviewRow('Number of Sub-Agents', profile.subAgentCount)}
+      {reviewRow('Interested in building a Sub-Agent network', profile.interestedInSubAgentNetwork)}
+    </>)}
+    {reviewSection('References', <>
+      {profile.references.length ? profile.references.map((reference, index) => <div key={index} className="sm:col-span-2"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Professional reference {index + 1}</p><p className="mt-1 break-words text-sm leading-6 text-slate-900">{[reference.name, reference.company, reference.contact].filter(Boolean).join(' · ') || 'Not provided'}</p></div>) : reviewRow('Professional references', '')}
+      {reviewRow('Previous client or project references', profile.clientReferences)}
+    </>)}
+    {reviewSection('Verification and agreement', <>
+      {reviewRow('Email verification', application.emailVerified ? `Verified ${application.emailVerifiedAt ? `on ${application.emailVerifiedAt}` : ''}`.trim() : 'Not verified')}
+      {reviewRow('Agreement', application.agreementAccepted ? `Accepted${application.signatureName ? ` by ${application.signatureName}` : ''}${application.signatureDate ? ` on ${application.signatureDate}` : ''}` : 'Agreement details were not supplied.')}
+      {reviewRow('Payout bank', bank?.bankName || application.payoutInfo?.bankName || '')}
+      {reviewRow('Payout account holder', bank?.accountHolder || application.payoutInfo?.accountName || '')}
+      {reviewRow('Payout account reference', bank?.accountReference || application.payoutInfo?.accountReference || '')}
+      {reviewRow('Payout country', bank?.bankCountry || application.payoutInfo?.country || '')}
+      {reviewRow('Payout currency', bank?.currency || '')}
+    </>)}
+  </div>;
 }
 
 export function ApplicationsManager({ localIntake }: { localIntake: boolean }) {
@@ -316,7 +410,7 @@ export function ApplicationsManager({ localIntake }: { localIntake: boolean }) {
     </div>
     {notice && <div role="status" aria-live="polite" className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">{notice}</div>}
     <div className="min-w-0 overflow-x-auto"><AdminDataTable columns={columns} rows={items} loading={loading} error={error} query={query} onQuery={value => { setPage(1); setQuery(value); }} page={page} pages={pages} total={total} onPage={setPage} emptyTitle="No applications match" emptyDescription="Try changing or clearing the filters." onRetry={() => void refresh()} rowKey={item => item.id}/></div>
-    <AccessibleDialog open={drawerLoading || Boolean(selected)} onClose={closeDetails} title={selected ? `Application ${selected.reference}` : 'Loading application…'} wide>{drawerLoading ? <div aria-busy="true" className="h-64 animate-pulse rounded bg-slate-100" /> : selected && <div className="space-y-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-semibold">{selected.applicantName}</h3><p className="mt-1 text-sm text-slate-600">{selected.companyName || 'Individual'} · {selected.email || 'No email provided'}</p></div><StatusPill status={selected.statusLabel} /></div><div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">{[['Applicant type', selected.applicantType], ['Category', selected.categoryLabel], ['Phone', selected.phone], ['Country', selected.country], ['Website', selected.website], ['Address', selected.address], ['Application date', selected.submittedAt ? formatDate(selected.submittedAt) : 'Not available'], ['Expected volume', selected.expectedVolume]].map(([label, value]) => <div key={label}><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 break-words text-sm text-slate-900">{value || 'Not provided'}</p></div>)}</div><div className="grid gap-4 border-t border-slate-200 pt-4 sm:grid-cols-2"><div><h4 className="text-sm font-semibold">Partnership information</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selected.businessDescription || 'No business description provided.'}</p>{selected.partnerExperience && <p className="mt-3 text-sm text-slate-700">Experience: {selected.partnerExperience}</p>}</div><div><h4 className="text-sm font-semibold">Payout information</h4><p className="mt-2 text-sm text-slate-700">{selected.payoutInfo ? [selected.payoutInfo.method, selected.payoutInfo.accountName, selected.payoutInfo.bankName, selected.payoutInfo.accountReference && `Account ending ${selected.payoutInfo.accountReference.slice(-4)}`, selected.payoutInfo.country].filter(Boolean).join(' · ') : 'No payout information provided.'}</p><h4 className="mt-4 text-sm font-semibold">Agreement</h4><p className="mt-2 text-sm text-slate-700">{selected.agreementAccepted ? `Accepted${selected.signatureName ? ` by ${selected.signatureName}` : ''}${selected.signatureDate ? ` on ${selected.signatureDate}` : ''}` : 'Agreement details were not supplied.'}</p></div></div><ApplicationNotes applicationId={selected.id} /><div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">{selected.status === 'pending_review' && <><button type="button" onClick={() => setDialog('information')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50">Request information</button><button type="button" onClick={() => setDialog('reject')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800 hover:bg-rose-50"><X size={15} aria-hidden="true" />Reject</button><button type="button" onClick={() => setDialog('approve')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white hover:bg-[#153f24]"><Check size={15} aria-hidden="true" />Approve application</button></>}{linkedAccounts.get(selected.id.toLowerCase()) && <button type="button" onClick={() => goToAccount(selected)} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-300 px-3 text-sm font-semibold text-[#1B4E2C]"><UserRound size={15} aria-hidden="true" />View partner account</button>}{selected.status === 'approved' && !linkedAccounts.get(selected.id.toLowerCase()) && <button type="button" onClick={() => { goToAccount(selected); }} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white hover:bg-[#153f24]"><FilePlus2 size={15} aria-hidden="true" />{accountLookup === 'ready' ? 'Create CRM account' : 'Manage CRM account'}</button>}<button type="button" onClick={closeDetails} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50"><ArrowLeft size={15} aria-hidden="true" />Close details</button></div></div>}</AccessibleDialog>
+    <AccessibleDialog open={drawerLoading || Boolean(selected)} onClose={closeDetails} title={selected ? `Application ${selected.reference}` : 'Loading application…'} wide>{drawerLoading ? <div aria-busy="true" className="h-64 animate-pulse rounded bg-slate-100" /> : selected && <div className="space-y-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-xl font-semibold">{selected.applicantName}</h3><p className="mt-1 text-sm text-slate-600">{selected.companyName || 'Individual'} · {selected.email || 'No email provided'}</p></div><StatusPill status={selected.statusLabel} /></div><div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">{[['Applicant type', selected.applicantType], ['Category', selected.categoryLabel], ['Phone', selected.phone], ['Country', selected.country], ['Website', selected.website], ['Address', selected.address], ['Application date', selected.submittedAt ? formatDate(selected.submittedAt) : 'Not available'], ['Expected volume', selected.expectedVolume]].map(([label, value]) => <div key={label}><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 break-words text-sm text-slate-900">{value || 'Not provided'}</p></div>)}</div><div className="grid gap-4 border-t border-slate-200 pt-4 sm:grid-cols-2"><div><h4 className="text-sm font-semibold">Partnership information</h4><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-700">{selected.businessDescription || 'No business description provided.'}</p>{selected.partnerExperience && <p className="mt-3 text-sm text-slate-700">Experience: {selected.partnerExperience}</p>}</div><div><h4 className="text-sm font-semibold">Payout information</h4><p className="mt-2 text-sm text-slate-700">{selected.payoutInfo ? [selected.payoutInfo.method, selected.payoutInfo.accountName, selected.payoutInfo.bankName, selected.payoutInfo.accountReference && `Account ending ${selected.payoutInfo.accountReference.slice(-4)}`, selected.payoutInfo.country].filter(Boolean).join(' · ') : 'No payout information provided.'}</p><h4 className="mt-4 text-sm font-semibold">Agreement</h4><p className="mt-2 text-sm text-slate-700">{selected.agreementAccepted ? `Accepted${selected.signatureName ? ` by ${selected.signatureName}` : ''}${selected.signatureDate ? ` on ${selected.signatureDate}` : ''}` : 'Agreement details were not supplied.'}</p></div></div><AgentApplicationReview application={selected} /><ApplicationNotes applicationId={selected.id} /><div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">{selected.status === 'pending_review' && <><button type="button" onClick={() => setDialog('information')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50">Request information</button><button type="button" onClick={() => setDialog('reject')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-rose-300 px-3 text-sm font-semibold text-rose-800 hover:bg-rose-50"><X size={15} aria-hidden="true" />Reject</button><button type="button" onClick={() => setDialog('approve')} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white hover:bg-[#153f24]"><Check size={15} aria-hidden="true" />Approve application</button></>}{linkedAccounts.get(selected.id.toLowerCase()) && <button type="button" onClick={() => goToAccount(selected)} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-300 px-3 text-sm font-semibold text-[#1B4E2C]"><UserRound size={15} aria-hidden="true" />View partner account</button>}{selected.status === 'approved' && !linkedAccounts.get(selected.id.toLowerCase()) && <button type="button" onClick={() => { goToAccount(selected); }} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white hover:bg-[#153f24]"><FilePlus2 size={15} aria-hidden="true" />{accountLookup === 'ready' ? 'Create CRM account' : 'Manage CRM account'}</button>}<button type="button" onClick={closeDetails} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold hover:bg-slate-50"><ArrowLeft size={15} aria-hidden="true" />Close details</button></div></div>}</AccessibleDialog>
     <AccessibleDialog open={Boolean(dialog)} onClose={() => { if (!busy) { setDialog(null); setReason(''); } }} title={dialog === 'approve' ? 'Approve this application?' : dialog === 'reject' ? 'Reject this application?' : 'Request more information?'}>{dialog === 'reject' && <label className="block text-sm font-medium">Rejection reason<textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={4} maxLength={1000} className="focus-ring mt-2 block w-full rounded-lg border border-slate-300 p-3" required /></label>}<p className="text-sm leading-6 text-slate-600">{dialog === 'approve' ? 'This records approval only. A CRM account and activation invitation will not be created.' : dialog === 'reject' ? 'The applicant will be marked as rejected with the reason recorded for administrators.' : 'This changes the review status only; applicant contact remains a manual operation.'}</p><div className="mt-5 flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setDialog(null); setReason(''); }} className="focus-ring min-h-10 rounded-lg border border-slate-300 px-3 text-sm font-semibold">Cancel</button><button type="button" disabled={busy || (dialog === 'reject' && !reason.trim())} onClick={() => void changeStatus()} className="focus-ring min-h-10 rounded-lg bg-[#1B4E2C] px-3 text-sm font-semibold text-white disabled:opacity-50">{busy ? 'Saving…' : dialog === 'approve' ? 'Approve only' : dialog === 'reject' ? 'Confirm rejection' : 'Request information'}</button></div></AccessibleDialog>
   </div>;
 }
