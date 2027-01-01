@@ -21,7 +21,19 @@ import {
   serviceCreateSchema, serviceUpdateSchema,
   projectCreateSchema, projectUpdateSchema, taskCreateSchema, taskUpdateSchema,
   proposalCreateSchema, proposalUpdateSchema, listQuerySchema,
+  invoiceCreateSchema, invoiceUpdateSchema,
+  affiliateCreateSchema, affiliateUpdateSchema,
+  teamInviteSchema, salespersonCreateSchema, salespersonUpdateSchema,
+  bulkLeadsSchema,
 } from '../validators/crm-validators.js';
+import {
+  listInvoices, createInvoice, updateInvoice, deleteInvoice,
+  getRevenue, getNetwork,
+  listAffiliates, createAffiliate, updateAffiliate,
+  listTeam, inviteTeamMember, deleteTeamMember,
+  listSalespeople, createSalesperson, updateSalesperson,
+  listTasks, bulkLeads, getOverviewAnalytics,
+} from '../services/crm-phase2-service.js';
 
 function user(req: Request) { return req.user as AuthUser; }
 function actor(req: Request) { return toActor(user(req), readDataScope(req)); }
@@ -342,4 +354,143 @@ export async function deleteProposalById(req: Request, res: Response) {
 export async function getAssignees(req: Request, res: Response) {
   try { return ok(req, res, await listAssignees(await getDb(), actor(req))); }
   catch (error) { return guard(error, req, res, 'Assignees could not be loaded.'); }
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2
+// ---------------------------------------------------------------------------
+
+export async function getInvoices(req: Request, res: Response) {
+  try {
+    const params = query(req);
+    return ok(req, res, await listInvoices(await getDb(), {
+      clientId: params.clientId || '',
+      status: params.status || '',
+      search: params.search || params.q || '',
+      page: Number(params.page) || undefined,
+      limit: Number(params.limit) || undefined,
+    }, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Invoices could not be loaded.'); }
+}
+
+export async function postInvoice(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, invoiceCreateSchema);
+    if (!parsed) return;
+    return ok(req, res, await createInvoice(await getDb(), parsed, actor(req)), 201);
+  } catch (error) { return guard(error, req, res, 'Invoice could not be created.'); }
+}
+
+export async function patchInvoice(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, invoiceUpdateSchema);
+    if (!parsed) return;
+    return ok(req, res, await updateInvoice(await getDb(), pathId(req), parsed, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Invoice could not be updated.'); }
+}
+
+export async function deleteInvoiceById(req: Request, res: Response) {
+  try { return ok(req, res, await deleteInvoice(await getDb(), pathId(req), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Invoice could not be deleted.'); }
+}
+
+export async function getRevenueData(req: Request, res: Response) {
+  try { return ok(req, res, await getRevenue(await getDb(), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Revenue could not be loaded.'); }
+}
+
+export async function getNetworkData(req: Request, res: Response) {
+  try {
+    const params = query(req);
+    return ok(req, res, await getNetwork(await getDb(), {
+      search: params.search || params.q || '',
+      tab: params.tab || 'all',
+    }, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Network could not be loaded.'); }
+}
+
+export async function getAffiliates(req: Request, res: Response) {
+  try { return ok(req, res, await listAffiliates(await getDb(), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Affiliates could not be loaded.'); }
+}
+
+export async function postAffiliate(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, affiliateCreateSchema);
+    if (!parsed) return;
+    return ok(req, res, await createAffiliate(await getDb(), parsed, actor(req)), 201);
+  } catch (error) { return guard(error, req, res, 'Affiliate could not be created.'); }
+}
+
+export async function patchAffiliate(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, affiliateUpdateSchema);
+    if (!parsed) return;
+    return ok(req, res, await updateAffiliate(await getDb(), pathId(req), parsed, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Affiliate could not be updated.'); }
+}
+
+export async function getTeam(req: Request, res: Response) {
+  try { return ok(req, res, await listTeam(await getDb(), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Team could not be loaded.'); }
+}
+
+export async function postTeamInvite(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, teamInviteSchema);
+    if (!parsed) return;
+    return ok(req, res, await inviteTeamMember(await getDb(), parsed, actor(req)), 201);
+  } catch (error) { return guard(error, req, res, 'Team invitation could not be created.'); }
+}
+
+export async function deleteTeamMemberById(req: Request, res: Response) {
+  try { return ok(req, res, await deleteTeamMember(await getDb(), pathId(req), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Team member could not be removed.'); }
+}
+
+export async function getSalespeople(req: Request, res: Response) {
+  try { return ok(req, res, await listSalespeople(await getDb(), actor(req))); }
+  catch (error) { return guard(error, req, res, 'Salespeople could not be loaded.'); }
+}
+
+export async function postSalesperson(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, salespersonCreateSchema);
+    if (!parsed) return;
+    return ok(req, res, await createSalesperson(await getDb(), parsed, actor(req)), 201);
+  } catch (error) { return guard(error, req, res, 'Salesperson could not be created.'); }
+}
+
+export async function patchSalesperson(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, salespersonUpdateSchema);
+    if (!parsed) return;
+    return ok(req, res, await updateSalesperson(await getDb(), pathId(req), parsed, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Salesperson could not be updated.'); }
+}
+
+export async function getTasks(req: Request, res: Response) {
+  try {
+    const params = query(req);
+    return ok(req, res, await listTasks(await getDb(), {
+      tab: params.tab || 'all',
+      search: params.search || params.q || '',
+      sort: params.sort || 'due',
+    }, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Tasks could not be loaded.'); }
+}
+
+export async function postLeadsBulk(req: Request, res: Response) {
+  try {
+    const parsed = parse(req, res, bulkLeadsSchema);
+    if (!parsed) return;
+    return ok(req, res, await bulkLeads(await getDb(), parsed, actor(req)));
+  } catch (error) { return guard(error, req, res, 'Bulk operation could not be completed.'); }
+}
+
+export async function getOverviewAnalyticsData(req: Request, res: Response) {
+  try {
+    const params = query(req);
+    return ok(req, res, await getOverviewAnalytics(await getDb(), params.preset || '30d', actor(req)));
+  } catch (error) { return guard(error, req, res, 'Analytics could not be loaded.'); }
 }

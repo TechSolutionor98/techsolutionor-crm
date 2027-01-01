@@ -1,5 +1,5 @@
 ﻿import { z } from 'zod';
-import { LEAD_SOURCES, LEAD_STATUSES, PROJECT_STATUSES, PROPOSAL_STATUSES, SERVICE_INTERESTS, TASK_STATUSES, normalizeLeadStage } from '../../../shared/index.js';
+import { INVOICE_STATUSES, LEAD_SOURCES, LEAD_STATUSES, PROJECT_STATUSES, PROPOSAL_STATUSES, SERVICE_INTERESTS, TASK_STATUSES, normalizeLeadStage } from '../../../shared/index.js';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const isoDate = z.string().datetime({ offset: true }).or(z.string().regex(/^\d{4}-\d{2}-\d{2}$/));
@@ -30,6 +30,7 @@ const leadBaseSchema = z.object({
   stage: leadStageInputSchema.optional(),
   assignedAgentId: objectId.nullish(),
   assignedSubAgentId: objectId.nullish(),
+  salespersonId: objectId.nullish(),
   estimatedValue: z.number().min(0).max(1_000_000_000).optional(),
   estimatedBudget: z.number().min(0).max(1_000_000_000).optional(),
   currency: z.string().trim().length(3).toUpperCase().default('USD'),
@@ -62,6 +63,7 @@ export const leadUpdateSchema = z.object({
   pipelineStage: leadStageInputSchema.optional(),
   assignedAgentId: objectId.nullish(),
   assignedSubAgentId: objectId.nullish(),
+  salespersonId: objectId.nullish(),
   estimatedValue: z.number().min(0).max(1_000_000_000).optional(),
   estimatedBudget: z.number().min(0).max(1_000_000_000).optional(),
   currency: z.string().trim().length(3).toUpperCase().optional(),
@@ -101,10 +103,18 @@ export const softLeadCreateSchema = z.object({
   }
 });
 
+// Omitted fields keep their current value, so a salesperson-only assignment
+// ({ salespersonId }) works; at least one field must be present.
 export const leadAssignmentSchema = z.object({
-  assignedAgentId: objectId.nullable(),
-  assignedSubAgentId: objectId.nullable().default(null),
-}).strict();
+  assignedAgentId: objectId.nullable().optional(),
+  assignedSubAgentId: objectId.nullable().optional(),
+  salespersonId: objectId.nullable().optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.assignedAgentId === undefined && value.assignedSubAgentId === undefined
+    && value.salespersonId === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['assignedAgentId'], message: 'Choose an assignee.' });
+  }
+});
 
 export const followUpSchema = z.object({
   dueAt: isoDate,
@@ -150,17 +160,33 @@ export const milestoneSchema = z.object({
   progress: z.number().int().min(0).max(100).default(0),
 }).strict();
 
+// Phase 2: a task may link to a lead, a project, both, or neither.
+// 'completed'/'open' are accepted aliases for done/todo.
+export const taskStatusInputSchema = z
+  .enum([...TASK_STATUSES, 'completed', 'open'] as const)
+  .transform((value) => (value === 'completed' ? 'done' : value === 'open' ? 'todo' : value));
+
 export const taskCreateSchema = z.object({
-  projectId: objectId,
-  title: z.string().trim().min(2).max(200),
+  projectId: objectId.nullish(),
+  leadId: objectId.nullish(),
+  title: z.string().trim().min(1).max(200),
   description: z.string().trim().max(2000).default(''),
-  status: z.enum(TASK_STATUSES).default('todo'),
+  status: taskStatusInputSchema.default('todo'),
   priority: z.enum(['low', 'medium', 'high']).default('medium'),
   assigneeId: objectId.nullish(),
   dueDate: isoDate.nullish(),
 }).strict();
 
-export const taskUpdateSchema = taskCreateSchema.omit({ projectId: true }).partial().strict();
+export const taskUpdateSchema = z.object({
+  projectId: objectId.nullish(),
+  leadId: objectId.nullish(),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(2000).optional(),
+  status: taskStatusInputSchema.optional(),
+  priority: z.enum(['low', 'medium', 'high']).optional(),
+  assigneeId: objectId.nullish(),
+  dueDate: isoDate.nullish(),
+}).strict();
 
 export const projectCreateSchema = z.object({
   name: z.string().trim().min(2).max(180),
@@ -208,4 +234,104 @@ export const listQuerySchema = z.object({
   agentId: z.string().trim().max(24).default('').or(z.literal(undefined)),
   page: z.coerce.number().int().min(1).max(10000).default(1).or(z.literal(undefined)),
   limit: z.coerce.number().int().min(1).max(100).default(20).or(z.literal(undefined)),
+  relation: z.enum(['all', 'direct', 'sub_agent', 'affiliate']).default('all').or(z.literal(undefined)),
 }).strict();
+
+// ---------------------------------------------------------------------------
+// Phase 2 schemas
+// ---------------------------------------------------------------------------
+
+const moneyAmount = z.number().positive().max(1_000_000_000);
+const currencyCode = z.string().trim().length(3).regex(/^[A-Za-z]{3}$/).toUpperCase();
+const percent = z.number().min(0).max(100);
+
+export const invoiceCreateSchema = z.object({
+  clientId: objectId,
+  projectId: objectId.nullish(),
+  amount: moneyAmount,
+  currency: currencyCode.default('USD'),
+  status: z.enum(INVOICE_STATUSES).default('pending'),
+  issuedAt: isoDate.nullish(),
+  paidAt: isoDate.nullish(),
+  notes: z.string().trim().max(4000).default(''),
+}).strict();
+
+export const invoiceUpdateSchema = z.object({
+  status: z.enum(INVOICE_STATUSES).optional(),
+  paidAt: isoDate.nullish(),
+  amount: moneyAmount.optional(),
+  notes: z.string().trim().max(4000).optional(),
+  currency: currencyCode.optional(),
+  issuedAt: isoDate.nullish(),
+  projectId: objectId.nullish(),
+}).strict();
+
+export const affiliateCreateSchema = z.object({
+  name: z.string().trim().min(1).max(160),
+  email: z.string().trim().email().max(254).toLowerCase().optional().or(z.literal('')),
+  commissionPercent: percent.default(10),
+  notes: z.string().trim().max(4000).default(''),
+}).strict();
+
+export const affiliateUpdateSchema = z.object({
+  status: z.enum(['active', 'disabled']).optional(),
+  name: z.string().trim().min(1).max(160).optional(),
+  email: z.string().trim().email().max(254).toLowerCase().optional().or(z.literal('')),
+  commissionPercent: percent.optional(),
+  notes: z.string().trim().max(4000).optional(),
+}).strict();
+
+// Contract roles (Admin/Manager/Member/Viewer) plus the labels the Phase 2
+// frontend sends (salesperson/manager/support/admin). Stored as sent.
+export const TEAM_ROLES = [
+  'Admin', 'Manager', 'Member', 'Viewer',
+  'admin', 'manager', 'member', 'viewer', 'salesperson', 'support',
+] as const;
+
+export const teamInviteSchema = z.object({
+  email: z.string().trim().email().max(254).toLowerCase(),
+  role: z.enum(TEAM_ROLES).default('Member'),
+  name: z.string().trim().max(160).optional(),
+}).strict();
+
+export const salespersonCreateSchema = z.object({
+  firstName: z.string().trim().min(1).max(80),
+  lastName: z.string().trim().max(80).default(''),
+  email: z.string().trim().email().max(254).toLowerCase(),
+  phone: z.string().trim().max(40).default(''),
+  commissionPercent: percent.default(0),
+  status: z.enum(['active', 'inactive', 'disabled']).default('active'),
+}).strict();
+
+export const salespersonUpdateSchema = z.object({
+  status: z.enum(['active', 'inactive', 'disabled']).optional(),
+  firstName: z.string().trim().min(1).max(80).optional(),
+  lastName: z.string().trim().max(80).optional(),
+  email: z.string().trim().email().max(254).toLowerCase().optional(),
+  phone: z.string().trim().max(40).optional(),
+  commissionPercent: percent.optional(),
+}).strict();
+
+// Contract actions plus the Phase 2 frontend aliases, normalized here:
+// update_stage -> stage, assign -> assign_salesperson, send_email -> email.
+export const bulkLeadsSchema = z.object({
+  action: z.enum(['stage', 'assign_salesperson', 'export', 'email', 'update_stage', 'assign', 'send_email'])
+    .transform((value) => (value === 'update_stage' ? 'stage'
+      : value === 'assign' ? 'assign_salesperson'
+        : value === 'send_email' ? 'email' : value)),
+  leadIds: z.array(objectId).min(1).max(500),
+  stage: leadStageInputSchema.optional(),
+  salespersonId: objectId.nullable().optional(),
+  subject: z.string().trim().min(1).max(300).optional(),
+  message: z.string().trim().min(1).max(10000).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.action === 'stage' && !value.stage) {
+    ctx.addIssue({ code: 'custom', path: ['stage'], message: 'Choose a stage.' });
+  }
+  if (value.action === 'assign_salesperson' && value.salespersonId === undefined) {
+    ctx.addIssue({ code: 'custom', path: ['salespersonId'], message: 'Choose a salesperson.' });
+  }
+  if (value.action === 'email' && (!value.subject || !value.message)) {
+    ctx.addIssue({ code: 'custom', path: ['subject'], message: 'Enter an email subject and message.' });
+  }
+});

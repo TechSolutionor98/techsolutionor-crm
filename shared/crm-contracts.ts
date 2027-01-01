@@ -1,7 +1,7 @@
 // Shared contracts for the Leads & Clients and Services & Projects modules.
 // Dependency-free so these types are safe in browser and server bundles.
 
-export const LEAD_SOURCES = ['website', 'referral', 'campaign', 'manual', 'other'] as const;
+export const LEAD_SOURCES = ['website', 'referral', 'campaign', 'manual', 'other', 'affiliate'] as const;
 export type LeadSource = (typeof LEAD_SOURCES)[number];
 
 // Phase 1 pipeline: 15 stages. LeadStatus and PipelineStage are the same set;
@@ -97,6 +97,8 @@ export interface Lead {
   lastActivityAt: string;
   referralCode?: string | null;
   convertedClientId?: string | null;
+  salespersonId?: string | null;
+  affiliateId?: string | null;
   createdAt: string;
   updatedAt: string;
   activity: LeadActivity[];
@@ -172,7 +174,16 @@ export interface Client {
   ownerId: string;
   createdAt: string;
   updatedAt: string;
+  // Phase 2 list enrichment (GET /api/crm/clients).
+  affiliateId?: string | null;
+  projectsCount?: number;
+  revenueTotal?: number;
+  revenueCurrency?: string;
+  revenueByCurrency?: Record<string, number>;
+  relation?: ClientRelation;
 }
+
+export type ClientRelation = 'direct' | 'sub_agent' | 'affiliate';
 
 export interface PipelineStageSummary {
   stage: PipelineStage;
@@ -223,6 +234,7 @@ export interface ProjectMilestone {
 export interface ProjectTask {
   id: string;
   projectId: string;
+  leadId?: string | null;
   title: string;
   description: string;
   status: TaskStatus;
@@ -271,4 +283,136 @@ export interface Proposal {
   ownerId: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2: invoices, revenue, network, affiliates, team, salespeople,
+// tasks list, bulk lead operations and overview analytics.
+// ---------------------------------------------------------------------------
+
+export const INVOICE_STATUSES = ['paid', 'pending', 'overdue', 'refunded', 'written_off'] as const;
+export type InvoiceStatus = (typeof INVOICE_STATUSES)[number];
+
+export interface Invoice {
+  id: string;
+  reference: string;
+  clientId: string;
+  clientName: string;
+  projectId: string | null;
+  projectName: string;
+  amount: number;
+  currency: string;
+  status: InvoiceStatus;
+  issuedAt: string | null;
+  paidAt: string | null;
+  notes: string;
+  ownerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RevenueWindows { today: number; week: number; month: number; allTime: number }
+
+export interface RevenueData {
+  currency: string;
+  cards: RevenueWindows;
+  cardsByCurrency: Record<string, RevenueWindows>;
+  totalsByCurrency: Record<string, number>;
+  perClient: Array<{ clientId: string; clientName: string; currency: string } & RevenueWindows>;
+  commission: {
+    ownEarned: number;
+    overrideEarned: number;
+    totalEarned: number;
+    commissionPercent: number;
+    currency: string;
+  };
+}
+
+export interface NetworkItem {
+  id: string;
+  kind: 'client' | 'sub_agent' | 'affiliate';
+  name: string;
+  email: string;
+  status: string;
+  createdAt: string;
+  detail: string;
+}
+
+export interface Affiliate {
+  id: string;
+  name: string;
+  email: string;
+  code: string;
+  commissionPercent: number;
+  notes: string;
+  signups: number;
+  clients: number;
+  status: 'active' | 'disabled';
+  ownerId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TeamMember {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  status: string;
+  joinedAt: string;
+  expiresAt: string | null;
+  accountId: string | null;
+}
+
+export interface Salesperson {
+  id: string;
+  firstName: string;
+  lastName: string;
+  name: string;
+  email: string;
+  phone: string;
+  commissionPercent: number;
+  status: string;
+  leads: number;
+  converted: number;
+  conversionRate: number;
+  joinedAt: string;
+  createdAt: string;
+}
+
+export interface CrmTaskListItem {
+  id: string;
+  title: string;
+  status: TaskStatus;
+  completed: boolean;
+  dueDate: string | null;
+  priority: 'low' | 'medium' | 'high';
+  leadId: string | null;
+  leadName: string;
+  projectId: string | null;
+  projectName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OverviewAnalytics {
+  preset: string;
+  currency: string;
+  kpis: {
+    grossRevenue: number;
+    netRevenue: number;
+    invoices: number;
+    proposalWinRate: number;
+    avgDealSize: number;
+    activeClients: number;
+    refunds: number;
+    writeOffs: number;
+    currency: string;
+  };
+  trend: Array<{ date: string; amount: number }>;
+  breakdowns: {
+    byClient: Array<{ clientId: string; name: string; amount: number; count: number }>;
+    byProject: Array<{ projectId: string | null; name: string; amount: number; count: number }>;
+    byStatus: Array<{ status: string; amount: number; count: number }>;
+  };
 }

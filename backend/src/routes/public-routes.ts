@@ -10,3 +10,4 @@ export const publicRouter = Router();
 publicRouter.use(publicRateLimit);
 publicRouter.post('/referral/:code/lead', publicController.postPublicReferralLead);
 publicRouter.post('/referral/:code/sub-agent', publicController.postPublicReferralSubAgent);
+publicRouter.post('/team/activate', publicController.postPublicTeamActivate);

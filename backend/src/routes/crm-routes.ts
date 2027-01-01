@@ -10,6 +10,7 @@ export const crmRouter = Router();
 crmRouter.use(requireAuthenticated);
 
 crmRouter.get('/overview', requirePermission('dashboard', 'view'), partnerDataScope, crm.getOverview);
+crmRouter.get('/overview/analytics', requirePermission('dashboard', 'view'), partnerDataScope, crm.getOverviewAnalyticsData);
 crmRouter.get('/today', requirePermission('dashboard', 'view'), partnerDataScope, crm.getToday);
 crmRouter.get('/assignees', requirePermission('leads', 'view'), partnerDataScope, crm.getAssignees);
 
@@ -17,6 +18,7 @@ crmRouter.get('/assignees', requirePermission('leads', 'view'), partnerDataScope
 crmRouter.get('/leads', requirePermission('leads', 'view'), partnerDataScope, crm.getLeads);
 crmRouter.post('/leads', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postLead);
 crmRouter.post('/leads/import', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postLeadImport);
+crmRouter.post('/leads/bulk', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadsBulk);
 crmRouter.get('/leads/:id', requirePermission('leads', 'view'), partnerDataScope, crm.getLeadById);
 crmRouter.patch('/leads/:id', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.patchLead);
 crmRouter.post('/leads/:id/assign', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.postLeadAssign);
@@ -58,8 +60,11 @@ crmRouter.delete('/projects/:id', requirePermission('projects', 'delete'), partn
 crmRouter.post('/projects/:id/notes', requirePermission('projects', 'edit'), partnerDataScope, csrfProtection, crm.postProjectNote);
 crmRouter.get('/projects/:id/activity', requirePermission('projects', 'view'), partnerDataScope, crm.getProjectActivity);
 
-// Tasks (Phase 10)
-crmRouter.post('/tasks', requirePermission('projects', 'create'), partnerDataScope, csrfProtection, crm.postTask);
+// Tasks (Phase 10 + Phase 2 list/lead-linked tasks). Creating a task is a
+// project/lead edit, so it uses projects/edit, which Agent and Sub-Agent
+// both hold by default (projects/create is not in either default matrix).
+crmRouter.get('/tasks', requirePermission('projects', 'view'), partnerDataScope, crm.getTasks);
+crmRouter.post('/tasks', requirePermission('projects', 'edit'), partnerDataScope, csrfProtection, crm.postTask);
 crmRouter.patch('/tasks/:id', requirePermission('projects', 'edit'), partnerDataScope, csrfProtection, crm.patchTask);
 
 // Proposals & quotations (Phase 10)
@@ -68,3 +73,23 @@ crmRouter.post('/proposals', requirePermission('proposals', 'create'), partnerDa
 crmRouter.get('/proposals/:id', requirePermission('proposals', 'view'), partnerDataScope, crm.getProposalById);
 crmRouter.patch('/proposals/:id', requirePermission('proposals', 'edit'), partnerDataScope, csrfProtection, crm.patchProposal);
 crmRouter.delete('/proposals/:id', requirePermission('proposals', 'delete'), partnerDataScope, csrfProtection, crm.deleteProposalById);
+
+// Phase 2: invoices & revenue (clients/dashboard permissions), network,
+// affiliates, team, salespeople. Deletes are soft and use edit, matching the
+// default matrices (Agent has no clients/leads delete by default). Team
+// invite/remove uses network/view, which Agent holds and Sub-Agent does not.
+crmRouter.get('/invoices', requirePermission('clients', 'view'), partnerDataScope, crm.getInvoices);
+crmRouter.post('/invoices', requirePermission('clients', 'create'), partnerDataScope, csrfProtection, crm.postInvoice);
+crmRouter.patch('/invoices/:id', requirePermission('clients', 'edit'), partnerDataScope, csrfProtection, crm.patchInvoice);
+crmRouter.delete('/invoices/:id', requirePermission('clients', 'edit'), partnerDataScope, csrfProtection, crm.deleteInvoiceById);
+crmRouter.get('/revenue', requirePermission('dashboard', 'view'), partnerDataScope, crm.getRevenueData);
+crmRouter.get('/network', requirePermission('dashboard', 'view'), partnerDataScope, crm.getNetworkData);
+crmRouter.get('/affiliates', requirePermission('dashboard', 'view'), partnerDataScope, crm.getAffiliates);
+crmRouter.post('/affiliates', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postAffiliate);
+crmRouter.patch('/affiliates/:id', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.patchAffiliate);
+crmRouter.get('/team', requirePermission('dashboard', 'view'), partnerDataScope, crm.getTeam);
+crmRouter.post('/team/invite', requirePermission('network', 'view'), partnerDataScope, csrfProtection, crm.postTeamInvite);
+crmRouter.delete('/team/:id', requirePermission('network', 'view'), partnerDataScope, csrfProtection, crm.deleteTeamMemberById);
+crmRouter.get('/salespeople', requirePermission('dashboard', 'view'), partnerDataScope, crm.getSalespeople);
+crmRouter.post('/salespeople', requirePermission('leads', 'create'), partnerDataScope, csrfProtection, crm.postSalesperson);
+crmRouter.patch('/salespeople/:id', requirePermission('leads', 'edit'), partnerDataScope, csrfProtection, crm.patchSalesperson);

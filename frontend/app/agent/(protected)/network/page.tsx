@@ -1,3 +1,3 @@
-﻿import { PartnerNetwork } from '@/components/PartnerNetwork';
+import { NetworkView } from '@/components/NetworkView';
 
-export default function AgentNetworkPage() { return <PartnerNetwork />; }
+export default function AgentNetworkPage() { return <NetworkView />; }

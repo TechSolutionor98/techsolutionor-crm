@@ -39,6 +39,7 @@ export interface CrmListQuery {
   agentId?: string;
   page?: number;
   limit?: number;
+  relation?: string;
 }
 
 export interface ActorInput {
@@ -63,7 +64,7 @@ const dateValue = (value: unknown): Date | null => (value instanceof Date
   : value
     ? new Date(String(value))
     : null);
-const reference = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+export const reference = (prefix: string) => `${prefix}-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
 const error = (status: number, code: string, message: string) => new HttpError(status, code, message);
 
 // Stored stage values that read back as a given Phase 1 stage (legacy mapping).
@@ -107,7 +108,7 @@ function leadBusinessName(doc: Doc): string {
   return text(doc.businessName) || text(doc.company);
 }
 
-function scopeFilter(scope: Scope): Doc {
+export function scopeFilter(scope: Scope): Doc {
   if (!scope) return {};
   return {
     $or: [
@@ -140,7 +141,7 @@ function mapActivity(item: Doc): LeadActivity {
   };
 }
 
-function mapLead(doc: Doc, activity: Doc[] = [], hasProposal = false): Lead {
+export function mapLead(doc: Doc, activity: Doc[] = [], hasProposal = false): Lead {
   const stage = normalizeLeadStage(doc.status) || normalizeLeadStage(doc.stage) || 'new';
   const name = leadDisplayName(doc);
   const split = splitName(name);
@@ -177,6 +178,8 @@ function mapLead(doc: Doc, activity: Doc[] = [], hasProposal = false): Lead {
     lastActivityAt: iso(doc.lastActivityAt) || updatedAt,
     referralCode: doc.referralCode ? String(doc.referralCode) : null,
     convertedClientId: doc.convertedClientId ? String(doc.convertedClientId) : null,
+    salespersonId: doc.salespersonId ? String(doc.salespersonId) : null,
+    affiliateId: doc.affiliateId ? String(doc.affiliateId) : null,
     createdAt,
     updatedAt,
     activity: activity.map(mapActivity),
@@ -191,7 +194,7 @@ async function proposalLeadIds(db: Db, leadIds: string[]): Promise<Set<string>> 
   return new Set(docs.filter((doc) => !doc.deletedAt).map((doc) => String(doc.leadId)));
 }
 
-function mapClient(doc: Doc): Client {
+export function mapClient(doc: Doc): Client {
   return {
     id: String(doc._id),
     reference: String(doc.reference || ''),
@@ -209,6 +212,7 @@ function mapClient(doc: Doc): Client {
     ownerId: doc.ownerId ? String(doc.ownerId) : '',
     createdAt: iso(doc.createdAt) || new Date(0).toISOString(),
     updatedAt: iso(doc.updatedAt) || iso(doc.createdAt) || new Date(0).toISOString(),
+    affiliateId: doc.affiliateId ? String(doc.affiliateId) : null,
   };
 }
 
@@ -227,10 +231,11 @@ function mapService(doc: Doc): ServiceCatalogItem {
   };
 }
 
-function mapTask(doc: Doc): ProjectTask {
+export function mapTask(doc: Doc): ProjectTask {
   return {
     id: String(doc._id),
     projectId: String(doc.projectId || ''),
+    leadId: doc.leadId ? String(doc.leadId) : null,
     title: text(doc.title),
     description: text(doc.description),
     status: ['todo', 'in_progress', 'blocked', 'done'].includes(doc.status) ? doc.status : 'todo',
@@ -295,7 +300,7 @@ function mapProposal(doc: Doc): Proposal {
 
 // Visibility must match scopeFilter (list queries): a record listable via
 // ownerId must also be gettable by id, and vice versa.
-function assertVisible(doc: Doc, actor: ActorInput) {
+export function assertVisible(doc: Doc, actor: ActorInput) {
   if (!actor.dataScope) return;
   const ids = [doc.assignedAgentId, doc.assignedSubAgentId, doc.ownerId].filter(Boolean).map(String);
   if (!ids.some((id) => actor.dataScope!.agentIds.includes(id))) {
@@ -303,13 +308,13 @@ function assertVisible(doc: Doc, actor: ActorInput) {
   }
 }
 
-function isVisible(doc: Doc, actor: ActorInput): boolean {
+export function isVisible(doc: Doc, actor: ActorInput): boolean {
   if (!actor.dataScope) return true;
   return [doc.assignedAgentId, doc.assignedSubAgentId, doc.ownerId]
     .some((value) => actor.dataScope!.agentIds.includes(String(value || '')));
 }
 
-const NOT_DELETED: Doc = { deletedAt: { $exists: false } };
+export const NOT_DELETED: Doc = { deletedAt: { $exists: false } };
 
 // Assignment guard for create/reassign. Super Admin (no dataScope) is unrestricted.
 // Agent: only self as Agent, only own network (self + own Sub-Agents) as Sub-Agent.
@@ -367,13 +372,27 @@ async function assertAssignedPartner(db: Db, agentId?: string | null, subAgentId
   }
 }
 
-async function recordAudit(db: Db, actor: ActorInput, action: string, target: string, details: Doc = {}) {
+// A salesperson (crm_salespeople) is usable only inside the caller's scope:
+// owned by the caller or one of their Sub-Agents (Super Admin: anyone).
+export async function assertSalespersonInScope(db: Db, salespersonId: string | null, actor: ActorInput) {
+  if (!salespersonId) return;
+  const oid = objectId(salespersonId);
+  const doc = oid
+    ? await db.collection('crm_salespeople').findOne({ _id: oid } as never) as Doc | null
+    : null;
+  if (!doc || doc.deletedAt) throw error(400, 'VALIDATION_ERROR', 'Salesperson does not exist.');
+  if (actor.dataScope && !actor.dataScope.agentIds.includes(String(doc.ownerId || ''))) {
+    throw error(403, 'PERMISSION_DENIED', 'Salespeople can be assigned only within your own network.');
+  }
+}
+
+export async function recordAudit(db: Db, actor: ActorInput, action: string, target: string, details: Doc = {}) {
   await db.collection('partnership_audit_events').insertOne({
     action, actorId: actor.id, target, details, createdAt: new Date(),
   } as never);
 }
 
-async function recordLeadActivity(
+export async function recordLeadActivity(
   db: Db,
   leadId: string,
   type: LeadActivity['type'],
@@ -386,7 +405,7 @@ async function recordLeadActivity(
   } as never);
 }
 
-async function recordProjectActivity(db: Db, projectId: string, type: string, message: string, actor: ActorInput) {
+export async function recordProjectActivity(db: Db, projectId: string, type: string, message: string, actor: ActorInput) {
   await db.collection('crm_project_activity').insertOne({
     projectId, type, message, actorId: actor.id, actorName: actor.name || 'CRM user', createdAt: new Date(),
   } as never);
@@ -487,6 +506,8 @@ export async function createLead(db: Db, input: Doc, actor: ActorInput) {
   const { agentId, subAgentId } = resolveAssignees(input, actor);
   assertAssignmentInScope(actor, agentId, subAgentId, 'leads');
   await assertAssignedPartner(db, agentId, subAgentId);
+  const salespersonId = input.salespersonId ? String(input.salespersonId) : null;
+  await assertSalespersonInScope(db, salespersonId, actor);
   const now = new Date();
   const status = normalizeLeadStage(input.stage) || normalizeLeadStage(input.status) || 'new';
   const split = splitName(text(input.name));
@@ -522,6 +543,9 @@ export async function createLead(db: Db, input: Doc, actor: ActorInput) {
     // Set only by internal callers (public referral intake); the CRM create
     // schema is strict and never accepts it from a partner request.
     referralCode: text(input.referralCode) || null,
+    salespersonId,
+    // Set only by internal callers (public affiliate attribution).
+    affiliateId: text(input.affiliateId) || null,
     createdAt: now,
     updatedAt: now,
   };
@@ -563,6 +587,11 @@ export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInp
     allowed.estimatedBudget = estimatedBudget;
     allowed.estimatedValue = estimatedBudget;
   }
+  if (input.salespersonId !== undefined) {
+    const salespersonId = input.salespersonId ? String(input.salespersonId) : null;
+    await assertSalespersonInScope(db, salespersonId, actor);
+    allowed.salespersonId = salespersonId;
+  }
   const nextStatus = normalizeLeadStage(input.pipelineStage || input.stage || input.status);
   if (nextStatus) allowed.status = nextStatus;
   if (input.nextFollowUpAt !== undefined) allowed.nextFollowUpAt = dateValue(input.nextFollowUpAt);
@@ -596,19 +625,29 @@ export async function updateLead(db: Db, id: string, input: Doc, actor: ActorInp
   return getLead(db, id, actor);
 }
 
-export async function assignLead(db: Db, id: string, input: { assignedAgentId: string | null; assignedSubAgentId?: string | null }, actor: ActorInput) {
+export async function assignLead(
+  db: Db,
+  id: string,
+  input: { assignedAgentId?: string | null; assignedSubAgentId?: string | null; salespersonId?: string | null },
+  actor: ActorInput,
+) {
   const existing = await getLead(db, id, actor);
-  assertAssignmentInScope(actor, input.assignedAgentId, input.assignedSubAgentId || null, 'leads', existing);
-  await assertAssignedPartner(db, input.assignedAgentId, input.assignedSubAgentId || null);
-  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, {
-    $set: {
-      assignedAgentId: input.assignedAgentId,
-      assignedSubAgentId: input.assignedSubAgentId || null,
-      ownerId: input.assignedSubAgentId || input.assignedAgentId,
-      updatedAt: new Date(),
-      lastActivityAt: new Date(),
-    },
-  } as never);
+  const agentId = input.assignedAgentId !== undefined ? input.assignedAgentId : existing.assignedAgentId;
+  const subAgentId = input.assignedSubAgentId !== undefined ? input.assignedSubAgentId : existing.assignedSubAgentId;
+  assertAssignmentInScope(actor, agentId, subAgentId, 'leads', existing);
+  await assertAssignedPartner(db, agentId, subAgentId);
+  const set: Doc = {
+    assignedAgentId: agentId,
+    assignedSubAgentId: subAgentId,
+    ownerId: subAgentId || agentId,
+    updatedAt: new Date(),
+    lastActivityAt: new Date(),
+  };
+  if (input.salespersonId !== undefined) {
+    await assertSalespersonInScope(db, input.salespersonId, actor);
+    set.salespersonId = input.salespersonId;
+  }
+  await db.collection('crm_leads').updateOne({ _id: objectId(id) } as never, { $set: set } as never);
   await recordLeadActivity(db, id, 'assignment', 'Lead assignment updated.', actor);
   await recordAudit(db, actor, 'lead_assigned', `lead:${id}`, {});
   return getLead(db, id, actor);
@@ -666,6 +705,8 @@ export async function convertLeadToClient(db: Db, id: string, actor: ActorInput)
     assignedSubAgentId: lead.assignedSubAgentId,
     ownerId: lead.assignedSubAgentId || lead.assignedAgentId,
     notes: lead.notes,
+    affiliateId: rawLead?.affiliateId ? String(rawLead.affiliateId) : null,
+    salespersonId: rawLead?.salespersonId ? String(rawLead.salespersonId) : null,
     createdAt: now,
     updatedAt: now,
     convertedFromLeadId: id,
@@ -942,7 +983,7 @@ export async function deleteSoftLead(db: Db, id: string, actor: ActorInput) {
 const TODAY_ITEM_LIMIT = 50;
 const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
-function validDate(value: unknown): Date | null {
+export function validDate(value: unknown): Date | null {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(String(value));
   return Number.isNaN(date.getTime()) ? null : date;
@@ -1044,13 +1085,76 @@ export async function getCrmToday(db: Db, actor: ActorInput): Promise<CrmToday> 
   };
 }
 
+// Phase 2 client relation, derived on read:
+//   affiliate - client came through an affiliate link (affiliateId set)
+//   sub_agent - owned/assigned to a Sub-Agent other than the caller
+//               (for Super Admin: any assigned Sub-Agent)
+//   direct    - everything else (the caller's own client)
+export function clientRelation(doc: Doc, actor: ActorInput): 'direct' | 'sub_agent' | 'affiliate' {
+  if (doc.affiliateId) return 'affiliate';
+  const subId = doc.assignedSubAgentId ? String(doc.assignedSubAgentId) : null;
+  const ownerId = doc.ownerId ? String(doc.ownerId) : null;
+  if (!actor.dataScope) return subId ? 'sub_agent' : 'direct';
+  if (subId && subId !== actor.id) return 'sub_agent';
+  if (ownerId && ownerId !== actor.id && actor.dataScope.agentIds.includes(ownerId)) return 'sub_agent';
+  return 'direct';
+}
+
+async function enrichClients(db: Db, docs: Doc[], actor: ActorInput) {
+  const ids = docs.map((doc) => String(doc._id));
+  const [projects, invoices] = ids.length ? await Promise.all([
+    db.collection('crm_projects').find({ clientId: { $in: ids } } as never).toArray() as Promise<Doc[]>,
+    db.collection('crm_invoices').find({ clientId: { $in: ids }, status: 'paid' } as never).toArray() as Promise<Doc[]>,
+  ]) : [[], []];
+  const projectCounts = new Map<string, number>();
+  for (const project of projects) {
+    if (project.deletedAt || !isVisible(project, actor)) continue;
+    const key = String(project.clientId);
+    projectCounts.set(key, (projectCounts.get(key) || 0) + 1);
+  }
+  const revenueByClient = new Map<string, Record<string, number>>();
+  for (const invoice of invoices) {
+    if (invoice.deletedAt) continue;
+    const key = String(invoice.clientId);
+    const currency = text(invoice.currency) || 'USD';
+    const entry = revenueByClient.get(key) || {};
+    entry[currency] = Math.round(((entry[currency] || 0) + num(invoice.amount)) * 100) / 100;
+    revenueByClient.set(key, entry);
+  }
+  return docs.map((doc) => {
+    const byCurrency = revenueByClient.get(String(doc._id)) || {};
+    // revenueTotal is in revenueCurrency (largest paid currency, USD on ties);
+    // the full split is in revenueByCurrency. No FX conversion is invented.
+    const revenueCurrency = Object.entries(byCurrency)
+      .sort((a, b) => (b[1] - a[1]) || (a[0] === 'USD' ? -1 : b[0] === 'USD' ? 1 : a[0].localeCompare(b[0])))[0]?.[0] || 'USD';
+    return {
+      ...mapClient(doc),
+      projectsCount: projectCounts.get(String(doc._id)) || 0,
+      revenueTotal: byCurrency[revenueCurrency] || 0,
+      revenueCurrency,
+      revenueByCurrency: byCurrency,
+      relation: clientRelation(doc, actor),
+    };
+  });
+}
+
 export async function listClients(db: Db, query: CrmListQuery, actor: ActorInput) {
   const { page, limit, skip } = pagination(query);
   const filter = clientFilter(query, actor.dataScope ?? null);
   const collection = db.collection('crm_clients');
+  const relation = ['direct', 'sub_agent', 'affiliate'].includes(String(query.relation || ''))
+    ? String(query.relation)
+    : null;
+  if (relation) {
+    // Relation is derived, so filter the scoped set before paginating.
+    const all = await collection.find(filter as never).sort({ updatedAt: -1 }).limit(5000).toArray() as Doc[];
+    const filtered = all.filter((doc) => clientRelation(doc, actor) === relation);
+    const items = await enrichClients(db, filtered.slice(skip, skip + limit), actor);
+    return listResult(items, filtered.length, page, limit);
+  }
   const total = await collection.countDocuments(filter as never);
-  const docs = await collection.find(filter as never).sort({ updatedAt: -1 }).skip(skip).limit(limit).toArray();
-  return listResult(docs.map((d: Doc) => mapClient(d as Doc)), total, page, limit);
+  const docs = await collection.find(filter as never).sort({ updatedAt: -1 }).skip(skip).limit(limit).toArray() as Doc[];
+  return listResult(await enrichClients(db, docs, actor), total, page, limit);
 }
 
 export async function getClient(db: Db, id: string, actor: ActorInput): Promise<Client> {
@@ -1337,8 +1441,11 @@ export async function updateProject(db: Db, id: string, input: Doc, actor: Actor
   return getProject(db, id, actor);
 }
 
+// Phase 2: a task may link to a project, a lead, both, or neither. Linked
+// records must be in scope; ownerId/assignment fields scope unlinked tasks.
 export async function createTask(db: Db, input: Doc, actor: ActorInput) {
-  const project = await getProject(db, input.projectId, actor);
+  const project = input.projectId ? await getProject(db, String(input.projectId), actor) : null;
+  const lead = input.leadId ? await getLead(db, String(input.leadId), actor) : null;
   const assigneeId = input.assigneeId ? String(input.assigneeId) : null;
   if (assigneeId) {
     const account = await db.collection('partner_accounts').findOne({ _id: objectId(assigneeId) } as never) as Doc | null;
@@ -1349,19 +1456,23 @@ export async function createTask(db: Db, input: Doc, actor: ActorInput) {
   }
   const now = new Date();
   const doc = {
-    projectId: project.id,
+    projectId: project ? project.id : null,
+    leadId: lead ? lead.id : null,
     title: text(input.title),
     description: text(input.description),
     status: ['todo', 'in_progress', 'blocked', 'done'].includes(input.status) ? input.status : 'todo',
     priority: ['low', 'medium', 'high'].includes(input.priority) ? input.priority : 'medium',
     assigneeId,
+    ownerId: actor.dataScope ? actor.id : (assigneeId || null),
+    assignedAgentId: actor.role === 'agent' ? actor.id : (lead?.assignedAgentId || project?.assignedAgentId || null),
+    assignedSubAgentId: actor.role === 'sub_agent' ? actor.id : (lead?.assignedSubAgentId || project?.assignedSubAgentId || null),
     dueDate: dateValue(input.dueDate),
     createdAt: now,
     updatedAt: now,
   };
   const result = await db.collection('crm_tasks').insertOne(doc as never);
-  await recordProjectActivity(db, project.id, 'task', `Task created: ${doc.title}.`, actor);
-  await recordAudit(db, actor, 'project_task_created', `task:${result.insertedId}`, { projectId: project.id });
+  if (project) await recordProjectActivity(db, project.id, 'task', `Task created: ${doc.title}.`, actor);
+  await recordAudit(db, actor, 'project_task_created', `task:${result.insertedId}`, { projectId: project?.id || null, leadId: lead?.id || null });
   const created = await db.collection('crm_tasks').findOne({ _id: result.insertedId } as never) as Doc;
   return mapTask(created);
 }
@@ -1371,7 +1482,10 @@ export async function updateTask(db: Db, id: string, input: Doc, actor: ActorInp
   if (!oid) throw error(404, 'NOT_FOUND', 'Task not found.');
   const existing = await db.collection('crm_tasks').findOne({ _id: oid } as never) as Doc | null;
   if (!existing || existing.deletedAt) throw error(404, 'NOT_FOUND', 'Task not found.');
-  await getProject(db, String(existing.projectId), actor);
+  // Scope: via the linked project/lead when present, else the task itself.
+  if (existing.projectId) await getProject(db, String(existing.projectId), actor);
+  else if (existing.leadId) await getLead(db, String(existing.leadId), actor);
+  else assertVisible(existing, actor);
   const allowed: Doc = {};
   for (const field of ['title', 'description']) {
     if (input[field] !== undefined) allowed[field] = text(input[field]);
@@ -1380,6 +1494,12 @@ export async function updateTask(db: Db, id: string, input: Doc, actor: ActorInp
   if (input.priority && ['low', 'medium', 'high'].includes(input.priority)) allowed.priority = input.priority;
   if (input.assigneeId !== undefined) allowed.assigneeId = input.assigneeId ? String(input.assigneeId) : null;
   if (input.dueDate !== undefined) allowed.dueDate = dateValue(input.dueDate);
+  if (input.projectId !== undefined) {
+    allowed.projectId = input.projectId ? (await getProject(db, String(input.projectId), actor)).id : null;
+  }
+  if (input.leadId !== undefined) {
+    allowed.leadId = input.leadId ? (await getLead(db, String(input.leadId), actor)).id : null;
+  }
   if (allowed.assigneeId) {
     const account = await db.collection('partner_accounts').findOne({ _id: objectId(allowed.assigneeId) } as never) as Doc | null;
     if (!account) throw error(400, 'VALIDATION_ERROR', 'Task assignee does not exist.');
@@ -1389,7 +1509,8 @@ export async function updateTask(db: Db, id: string, input: Doc, actor: ActorInp
     }
   }
   await db.collection('crm_tasks').updateOne({ _id: oid } as never, { $set: { ...allowed, updatedAt: new Date() } } as never);
-  await recordProjectActivity(db, String(existing.projectId), 'task', `Task updated: ${allowed.title || existing.title}.`, actor);
+  const projectId = allowed.projectId !== undefined ? allowed.projectId : existing.projectId;
+  if (projectId) await recordProjectActivity(db, String(projectId), 'task', `Task updated: ${allowed.title || existing.title}.`, actor);
   await recordAudit(db, actor, 'project_task_updated', `task:${id}`, {});
   const updated = await db.collection('crm_tasks').findOne({ _id: oid } as never) as Doc;
   return mapTask(updated);

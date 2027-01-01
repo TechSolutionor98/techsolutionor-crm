@@ -78,3 +78,26 @@ export async function sendActivationEmail(to: string, activationUrl: string, exp
     return 'failed';
   }
 }
+// SMTP counts as configured only with real credentials: the placeholder
+// defaults (local@example.test / example.test sender) mean "not configured",
+// so callers can honestly report emailSent:false / EMAIL_NOT_CONFIGURED
+// instead of attempting a doomed send to the dev catcher.
+export function isEmailConfigured(): boolean {
+  const env = loadEnv();
+  if (!env.SMTP_HOST || !env.SMTP_USER || !env.SMTP_PASS) return false;
+  if (/example\.test/i.test(env.SMTP_USER) || /example\.test/i.test(env.SMTP_FROM)) return false;
+  return true;
+}
+
+export async function sendEmail(to: string, subject: string, text: string): Promise<EmailDeliveryStatus> {
+  const env = loadEnv();
+  try {
+    const info = await getTransporter().sendMail({ from: env.SMTP_FROM, to, subject, text });
+    if (!info.messageId) throw new Error('SMTP server did not accept the message');
+    logger.info({ to, transport: 'smtp', messageId: info.messageId }, 'Email accepted by SMTP');
+    return 'sent';
+  } catch (error) {
+    logger.warn({ to, transport: 'smtp', reason: error instanceof Error ? error.message : 'unknown SMTP error' }, 'Email delivery failed');
+    return 'failed';
+  }
+}

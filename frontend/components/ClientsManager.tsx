@@ -1,17 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { AdminDataTable, type Column } from '@/components/AdminDataTable';
 import { StatusPill } from '@/components/StatusPill';
 import { AccessibleDialog } from '@/components/AccessibleDialog';
 import { crmFetch, crmQuery, type Paged } from '@/lib/crm-api';
 import { LEAD_SOURCES, type Client, type Lead, type Proposal, type Project } from '@/shared/crm-contracts';
+import { formatDate } from '@/lib/crm-phase1';
+import { formatMoney, statusLabel } from '@/lib/crm-phase2';
 import Toast from './Toast';
 import { useToast } from '@/lib/use-toast';
 
 type Form = { name: string; email: string; phone: string; company: string; country: string; address: string; source: string; status: string; notes: string };
 const EMPTY: Form = { name: '', email: '', phone: '', company: '', country: '', address: '', source: 'manual', status: 'active', notes: '' };
+type ClientRow = Client & { projectsCount?: number; revenueTotal?: number; revenueCurrency?: string; relation?: string };
 type Detail = { client: Client; projects: Project[]; proposals: Proposal[]; leads: Lead[] };
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
@@ -19,11 +23,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 const inputCls = 'focus-ring mt-1.5 min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm';
 
-export function ClientsManager() {
+export function ClientsManager({ base }: { base?: '/agent' | '/sub-agent' } = {}) {
   const { toast, showToast, clearToast } = useToast();
-  const [items, setItems] = useState<Client[]>([]);
+  const [items, setItems] = useState<ClientRow[]>([]);
   const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [total, setTotal] = useState(0);
-  const [query, setQuery] = useState(''); const [status, setStatus] = useState('');
+  const [query, setQuery] = useState(''); const [status, setStatus] = useState(''); const [relation, setRelation] = useState('all');
   const [loading, setLoading] = useState(true); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState<'create' | 'edit' | 'detail' | null>(null);
   const [selected, setSelected] = useState<Client | null>(null); const [detail, setDetail] = useState<Detail | null>(null);
@@ -32,11 +36,11 @@ export function ClientsManager() {
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const data = await crmFetch<Paged<Client>>(`/clients${crmQuery({ page, limit: 20, q: query, status })}`);
+      const data = await crmFetch<Paged<ClientRow>>(`/clients${crmQuery({ page, limit: 20, search: query, status, relation })}`);
       setItems(data.items); setPages(data.pages); setTotal(data.total);
     } catch (cause) { const m = cause instanceof Error ? cause.message : 'Clients could not be loaded.'; setError(m); showToast(m, 'error'); }
     finally { setLoading(false); }
-  }, [page, query, status]);
+  }, [page, query, status, relation]);
   useEffect(() => { const t = setTimeout(() => void load(), query ? 250 : 0); return () => clearTimeout(t); }, [load, query]);
 
   function openCreate() { setForm(EMPTY); setDialog('create'); }
@@ -62,12 +66,13 @@ export function ClientsManager() {
   }
   async function removeClient(client: Client) { if (window.confirm(`Delete client ${client.reference}?`)) void run(() => crmFetch(`/clients/${client.id}`, { method: 'DELETE' }), 'Client deleted.', 'Client could not be deleted.'); }
 
-  const columns: Column<Client>[] = [
-    { key: 'name', label: 'Client', render: (client) => <div><p className="font-semibold text-slate-900">{client.name}</p><p className="text-xs text-slate-500">{client.reference} · {client.company || 'No company'}</p></div> },
-    { key: 'email', label: 'Contact', render: (client) => <div><p>{client.email}</p><p className="text-xs text-slate-500">{client.phone || '—'}</p></div> },
-    { key: 'country', label: 'Country', render: (client) => client.country || '—' },
-    { key: 'source', label: 'Source', render: (client) => client.source },
+  const columns: Column<ClientRow>[] = [
+    { key: 'name', label: 'Client', render: (client) => <div><p className="font-semibold text-slate-900">{client.name}</p><p className="text-xs text-slate-500">{client.reference} · {client.company || 'No company'}{client.relation ? ` · ${statusLabel(client.relation)}` : ''}</p></div> },
+    { key: 'email', label: 'Contact', render: (client) => <div><p>{client.email}</p><p className="text-xs text-slate-500">{client.phone || '—'}{client.country ? ` · ${client.country}` : ''}</p></div> },
+    { key: 'projects', label: 'Projects', render: (client) => <span className="tabular-nums">{client.projectsCount ?? 0}</span> },
+    { key: 'revenue', label: 'Revenue', render: (client) => <span className="font-semibold tabular-nums">{formatMoney(client.revenueTotal, client.revenueCurrency || 'USD')}</span> },
     { key: 'status', label: 'Status', render: (client) => <StatusPill status={client.status} /> },
+    { key: 'joined', label: 'Joined', render: (client) => formatDate(client.createdAt) },
     { key: 'actions', label: 'Actions', render: (client) => (
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => void openDetail(client)} className="focus-ring rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50">Details</button>
@@ -82,9 +87,10 @@ export function ClientsManager() {
       <div><h1 className="text-xl font-semibold">Clients</h1><p className="text-sm text-slate-500">Clients within your authorized scope.</p></div>
       <button type="button" onClick={openCreate} className="focus-ring inline-flex min-h-10 items-center gap-2 rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white"><Plus size={16} aria-hidden="true" />New client</button>
     </div>
-    <select aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="focus-ring min-h-10 rounded-lg border border-slate-300 px-3 text-sm"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+    <div className="flex flex-wrap gap-2"><select aria-label="Filter by relation" value={relation} onChange={(e) => { setRelation(e.target.value); setPage(1); }} className="focus-ring min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"><option value="all">All relations</option><option value="direct">Direct</option><option value="sub_agent">Sub-Agent</option><option value="affiliate">Affiliate</option></select><select aria-label="Filter by status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="focus-ring min-h-10 rounded-lg border border-slate-300 px-3 text-sm"><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select></div>
     {notice && <p role="status" className="rounded-lg bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800 ring-1 ring-emerald-200">{notice}</p>}
     <AdminDataTable columns={columns} rows={items} loading={loading} error={error} query={query} onQuery={(v) => { setQuery(v); setPage(1); }} page={page} pages={pages} total={total} onPage={setPage} emptyTitle="No clients found" emptyDescription="Create a client or adjust the search and filters." onRetry={() => void load()} rowKey={(client) => client.id} />
+    {base && !loading && !error && items.length === 0 && <section className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-5 text-center"><p className="font-semibold text-slate-900">Grow your client list</p><p className="mx-auto mt-1 max-w-md text-sm text-slate-600">Share your referral link — businesses that sign up through it become your leads, then your clients.</p><Link href={`${base}/referral`} className="focus-ring mt-4 inline-flex min-h-10 items-center rounded-lg bg-[#1B4E2C] px-4 text-sm font-semibold text-white">Open my referral link</Link></section>}
     {(dialog === 'create' || dialog === 'edit') && <AccessibleDialog open={Boolean(dialog)} title={dialog === 'edit' ? `Edit ${selected?.name ?? 'client'}` : 'New client'} onClose={() => setDialog(null)}><form onSubmit={save} className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Name"><input required minLength={2} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} /></Field>

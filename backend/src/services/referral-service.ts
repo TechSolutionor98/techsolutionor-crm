@@ -151,8 +151,33 @@ async function findReferralOwner(db: Db, codeInput: string): Promise<Doc> {
   return owner;
 }
 
+export const AFFILIATE_CODE_PATTERN = /^AFF-[A-Z0-9]{6}$/;
+
+// Phase 2: an affiliate code (AFF-XXXXXX) works on the same /referral/[code]
+// landing. The lead is attributed to the affiliate (source 'affiliate',
+// affiliateId recorded) and assigned to the affiliate's owner. A disabled or
+// unknown code, or an owner who is not an active partner, is a plain 404.
+async function findAffiliate(db: Db, codeInput: string): Promise<{ affiliate: Doc; owner: Doc } | null> {
+  const code = String(codeInput || '').trim().toUpperCase();
+  if (!AFFILIATE_CODE_PATTERN.test(code)) return null;
+  const affiliate = await db.collection('crm_affiliates')
+    .findOne({ code } as never) as Doc | null;
+  if (!affiliate || affiliate.deletedAt || affiliate.status !== 'active') {
+    throw error(404, 'NOT_FOUND', 'Referral link not found.');
+  }
+  const ownerId = String(affiliate.ownerId || '');
+  const owner = /^[a-f\d]{24}$/i.test(ownerId)
+    ? await db.collection('partner_accounts').findOne({ _id: new ObjectId(ownerId) } as never) as Doc | null
+    : null;
+  if (!owner || owner.status !== 'active' || !['agent', 'sub_agent'].includes(owner.role)) {
+    throw error(404, 'NOT_FOUND', 'Referral link not found.');
+  }
+  return { affiliate, owner };
+}
+
 export async function createPublicReferralLead(db: Db, codeInput: string, input: Doc) {
-  const owner = await findReferralOwner(db, codeInput);
+  const affiliateMatch = await findAffiliate(db, codeInput);
+  const owner = affiliateMatch ? affiliateMatch.owner : await findReferralOwner(db, codeInput);
   const ownerId = String(owner._id);
   const parentAgentId = owner.role === 'sub_agent' && owner.parentAgentId
     ? String(owner.parentAgentId)
@@ -167,8 +192,9 @@ export async function createPublicReferralLead(db: Db, codeInput: string, input:
   };
   const lead = await createLead(db, {
     ...input,
-    source: 'referral',
-    referralCode: String(owner.referralCode),
+    source: affiliateMatch ? 'affiliate' : 'referral',
+    referralCode: affiliateMatch ? String(affiliateMatch.affiliate.code) : String(owner.referralCode),
+    ...(affiliateMatch ? { affiliateId: String(affiliateMatch.affiliate._id) } : {}),
     assignedAgentId: owner.role === 'agent' ? ownerId : (parentAgentId || undefined),
     assignedSubAgentId: owner.role === 'sub_agent' ? ownerId : undefined,
   }, actor);
@@ -182,6 +208,7 @@ export async function createPublicReferralLead(db: Db, codeInput: string, input:
     businessName: lead.businessName,
     stage: lead.stage,
     status: lead.status,
+    source: lead.source,
     referralCode: lead.referralCode,
   };
 }

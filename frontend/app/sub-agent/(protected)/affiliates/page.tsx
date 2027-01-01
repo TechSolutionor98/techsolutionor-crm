@@ -1,5 +1,3 @@
-import { ComingSoon } from '@/components/ComingSoon';
+import { RestrictedNote } from '@/components/Phase2Shared';
 
-export default function SubAgentAffiliatesPage() {
-  return <ComingSoon title="Affiliates" phase={3} description="Affiliate partners who promote Tech Solutionor services, their links, and the leads they generate." links={[{ href: '/sub-agent/referral', label: 'Open Referral Link' }]} />;
-}
+export default function SubAgentAffiliatesPage() { return <RestrictedNote title="Affiliates" base="/sub-agent" />; }

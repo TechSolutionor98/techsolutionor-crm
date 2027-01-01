@@ -93,6 +93,24 @@ const INDEXES: IndexDef[] = [
   ['crm_soft_leads', { assignedSubAgentId: 1, status: 1, createdAt: -1 }, { name: 'crm_soft_leads_assigned_sub_agent_status' }],
   ['crm_soft_leads', { status: 1, createdAt: -1 }, { name: 'crm_soft_leads_status_created' }],
   ['crm_project_activity', { projectId: 1, createdAt: -1 }, { name: 'crm_project_activity_project_date' }],
+  // Phase 2: invoices, affiliates, team members, salespeople + lead links.
+  ['crm_invoices', { ownerId: 1, status: 1, paidAt: -1 }, { name: 'crm_invoices_owner_status_paid' }],
+  ['crm_invoices', { assignedAgentId: 1, status: 1, paidAt: -1 }, { name: 'crm_invoices_assigned_agent_status' }],
+  ['crm_invoices', { assignedSubAgentId: 1, status: 1, paidAt: -1 }, { name: 'crm_invoices_assigned_sub_agent_status' }],
+  ['crm_invoices', { clientId: 1, status: 1 }, { name: 'crm_invoices_client_status' }],
+  ['crm_invoices', { projectId: 1, status: 1 }, { name: 'crm_invoices_project_status' }],
+  ['crm_invoices', { reference: 1 }, { unique: true, sparse: true, name: 'crm_invoices_reference_unique' }],
+  ['crm_affiliates', { code: 1 }, { unique: true, name: 'crm_affiliates_code_unique' }],
+  ['crm_affiliates', { ownerId: 1, status: 1, createdAt: -1 }, { name: 'crm_affiliates_owner_status' }],
+  ['crm_team_members', { tokenHash: 1 }, { unique: true, sparse: true, name: 'crm_team_members_token_unique' }],
+  ['crm_team_members', { ownerId: 1, status: 1, createdAt: -1 }, { name: 'crm_team_members_owner_status' }],
+  ['crm_team_members', { email: 1, status: 1 }, { name: 'crm_team_members_email_status' }],
+  ['crm_salespeople', { ownerId: 1, status: 1, createdAt: -1 }, { name: 'crm_salespeople_owner_status' }],
+  ['crm_leads', { salespersonId: 1, status: 1 }, { name: 'crm_leads_salesperson_status' }],
+  ['crm_leads', { affiliateId: 1, createdAt: -1 }, { name: 'crm_leads_affiliate_created' }],
+  ['crm_clients', { affiliateId: 1, createdAt: -1 }, { name: 'crm_clients_affiliate_created' }],
+  ['crm_tasks', { ownerId: 1, status: 1, dueDate: 1 }, { name: 'crm_tasks_owner_status_due' }],
+  ['crm_tasks', { leadId: 1, status: 1, dueDate: 1 }, { name: 'crm_tasks_lead_status_due' }],
 ];
 
 export type IndexSummary = { created: string[]; failed: string[] };

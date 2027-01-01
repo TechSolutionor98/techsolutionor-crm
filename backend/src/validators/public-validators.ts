@@ -27,3 +27,10 @@ export const publicReferralSubAgentSchema = z.object({
   businessName: z.string().trim().max(180).default(''),
   notes: z.string().trim().max(2000).default(''),
 }).strict();
+
+// Phase 2 team activation: token from the invite link + chosen password.
+// Password strength is enforced by hashPassword (12+ chars, upper/lower/digit).
+export const teamActivateSchema = z.object({
+  token: z.string().trim().min(32).max(200),
+  password: z.string().min(1).max(200),
+}).strict();
